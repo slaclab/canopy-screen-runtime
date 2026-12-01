@@ -110,6 +110,7 @@ export function App({
 }) {
   const { host, error, clearError } = useViewerActionHost(screensBaseUrl, undefined, {
     detailsUrl: config?.pvDetails?.url,
+    valueSetsPath: config?.valueSets?.path,
   });
   // One element for every workspace route: the child routes render no key,
   // so React reconciles it in place when the matched child changes.

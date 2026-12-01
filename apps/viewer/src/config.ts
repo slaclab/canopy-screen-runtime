@@ -31,6 +31,10 @@
 //   views        optional { path } where the server keeps saved data browser
 //                views (canopy_mcp: 'views'), relative to the app. Kept only
 //                when `path` is a non-empty string; absent -> no saved views.
+//   valueSets    optional { path } where the server keeps saved value sets
+//                (valueSets.ts), relative to the app. Parsed exactly like
+//                `views`; absent -> a screen's save_values and restore_values
+//                actions say that saved values are not available.
 //   collections  optional { path } where the server keeps collections
 //                (canopy_mcp: 'collections'); the selection/Pinned/Recent
 //                state lives at '<path>-state'. Parsed exactly like `views`;
@@ -93,6 +97,7 @@ export interface ViewerConfig {
   correlation?: ToolConfig;
   waveform?: ToolConfig;
   views?: ViewsConfig;
+  valueSets?: ValueSetsConfig;
   collections?: CollectionsConfig;
   colorScheme?: FlatScheme;
   backend?: ConfigBackend | null;
@@ -135,6 +140,11 @@ export interface ConfigBackend {
 
 export interface ViewsConfig {
   /** The saved-views collection, relative to the viewer (e.g. 'views'). */
+  path: string;
+}
+
+export interface ValueSetsConfig {
+  /** The saved value sets, relative to the viewer (e.g. 'value-sets'). */
   path: string;
 }
 
@@ -316,6 +326,8 @@ export async function loadConfig(baseURI: string = document.baseURI): Promise<Vi
   if (waveform) config.waveform = waveform;
   const views = parseViews(raw.views);
   if (views) config.views = views;
+  const valueSets = parseViews(raw.valueSets);
+  if (valueSets) config.valueSets = valueSets;
   const collections = parseCollections(raw.collections);
   if (collections) config.collections = collections;
   if (raw.colorScheme !== undefined) config.colorScheme = parseColorScheme(raw.colorScheme);

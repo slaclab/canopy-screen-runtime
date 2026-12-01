@@ -34,10 +34,21 @@
 // dialog and one summary. Any other wait (with no gate, before a run's first
 // write or after its last) is waited here, in place.
 //
-// Order: a list runs in the order it is written. An `apply_staged` splits the
-// list's `write_pv` actions: those before it are one run, sent before the
-// staged run, and those after it are another, sent after it and held back
-// when it stops. A list with no `apply_staged` is one run, as it always was.
+// `save_values` reads the present value of each channel it lists and keeps
+// them under its set's name in the host's store (`ctx.valueSets`); it writes
+// nothing to the machine, and saves nothing when one channel has no value.
+// `restore_values` writes the values kept under the name to the channels it
+// lists, in its order, as one gate run of its own that always asks and stops
+// at the first write that is not confirmed. The store only holds values: a
+// set that lacks a listed channel restores nothing, and a channel the action
+// does not list is never written. Either one that cannot do its work says why
+// and skips the rest of its list.
+//
+// Order: a list runs in the order it is written. An `apply_staged` or a
+// `restore_values` splits the list's `write_pv` actions: those before it are
+// one run, sent before its run, and those after it are another, sent after
+// it and held back when it stops. A list with neither is one run, as it
+// always was.
 //
 // `open_webpage` and `open_display` only open http(s) or relative URLs; any
 // other scheme (`javascript:`, `data:`, ...) and protocol-relative `//host`
@@ -59,6 +70,8 @@ import { exactNumberText } from '@slaclab/canopy-screen-widgets';
 import { isGateBypass } from '../channels.js';
 import { substituteMacros } from '../macros.js';
 import type { RuntimeAction } from './staged.js';
+import { asSavedValue } from './valueSets.js';
+import type { SavedValue, ValueSetAction, ValueSetStore } from './valueSets.js';
 import { wait } from './wait.js';
 
 type MaybePromise<T> = T | Promise<T>;
@@ -141,6 +154,16 @@ export interface ActionContext {
    * with none, both do nothing.
    */
   readonly staging?: StagingStore | null;
+  /**
+   * Where `save_values` and `restore_values` keep their sets; with none, both
+   * say that saved values are not available and do nothing.
+   */
+  readonly valueSets?: ValueSetStore | null;
+  /**
+   * The present value of a channel for `save_values`, or null when it has
+   * none that a write could send (not connected in time, an array).
+   */
+  readValue?(pv: string): Promise<SavedValue | null>;
 }
 
 // Action kinds the runtime refuses to run; each is warned about once.
@@ -335,6 +358,104 @@ async function applyStaged(scope: string, ctx: ActionContext): Promise<boolean> 
   }
 }
 
+/** Shown where a value-set action runs with no store, or a save with no reader. */
+const VALUE_SETS_NOT_AVAILABLE = 'Saved values are not available here';
+
+/** Say why a value-set action did nothing: where write results show, else by the host. */
+function refuse(ctx: ActionContext, text: string): false {
+  if (ctx.gate?.refused !== undefined) ctx.gate.refused(text);
+  else ctx.showError(text);
+  return false;
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** The set name and the channels of a value-set action: macros substituted, each channel once. */
+function valueSetOf(action: ValueSetAction, ctx: ActionContext): { name: string; pvs: string[] } {
+  return {
+    name: substituteMacros(action.set, ctx.macros),
+    pvs: [...new Set(action.pvs.map((pv) => substituteMacros(pv, ctx.macros)))],
+  };
+}
+
+/** Keep the present values of the action's channels. False when nothing was saved. */
+async function saveValues(action: ValueSetAction, ctx: ActionContext): Promise<boolean> {
+  const store = ctx.valueSets ?? null;
+  const read = ctx.readValue?.bind(ctx);
+  if (store === null || read === undefined) {
+    ctx.showError(VALUE_SETS_NOT_AVAILABLE);
+    return false;
+  }
+  const { name, pvs } = valueSetOf(action, ctx);
+  const present = await Promise.all(pvs.map((pv) => read(pv).catch(() => null)));
+  const values: Record<string, SavedValue> = {};
+  for (const [i, pv] of pvs.entries()) {
+    const value = present[i] ?? null;
+    if (value === null) return refuse(ctx, `${pv}: no value to save; nothing saved`);
+    values[pv] = value;
+  }
+  try {
+    await store.save(name, values);
+  } catch (error) {
+    return refuse(ctx, `${name}: not saved (${messageOf(error)})`);
+  }
+  ctx.gate?.said?.(`${name}: ${pvs.length} ${pvs.length === 1 ? 'value' : 'values'} saved`);
+  return true;
+}
+
+/**
+ * Write the values kept under the action's set to its channels. False when
+ * the rest of the list must not run: nothing usable is saved, the dialog was
+ * declined, or the run stopped before every value was confirmed.
+ */
+async function restoreValues(action: ValueSetAction, ctx: ActionContext): Promise<boolean> {
+  const store = ctx.valueSets ?? null;
+  if (store === null) {
+    ctx.showError(VALUE_SETS_NOT_AVAILABLE);
+    return false;
+  }
+  const { name, pvs } = valueSetOf(action, ctx);
+  let saved: Readonly<Record<string, unknown>> | null;
+  try {
+    saved = await store.load(name);
+  } catch (error) {
+    return refuse(ctx, `${name}: could not be read (${messageOf(error)}); nothing written`);
+  }
+  if (saved === null) {
+    return refuse(ctx, `${name}: nothing saved under this name; nothing written`);
+  }
+  const writes: { pv: string; value: SavedValue }[] = [];
+  for (const pv of pvs) {
+    const value = Object.hasOwn(saved, pv) ? asSavedValue(saved[pv]) : null;
+    if (value === null) return refuse(ctx, `${name}: no saved value for ${pv}; nothing written`);
+    writes.push({ pv, value });
+  }
+  const gate = ctx.gate ?? null;
+  const machine = gate === null ? [] : writes.filter((w) => !isGateBypass(w.pv));
+  if (gate !== null && machine.length > 0) {
+    const options: WriteRunOptions = {
+      confirm: true,
+      nameStopped: true,
+      stopUnlessConfirmed: true,
+    };
+    if (ctx.dialog !== undefined) options.dialog = ctx.dialog;
+    const result = await gate.run(machine, options).catch((): WriteRunResult => []);
+    const confirmed = (o: WriteOutcome) => !o.coalesced && o.outcome === 'confirmed';
+    if (result === 'declined' || result.length !== machine.length || !result.every(confirmed)) {
+      return false;
+    }
+  }
+  for (const w of writes) {
+    if (!machine.includes(w)) await dispatchLocalWrite(ctx, w.pv, w.value);
+  }
+  return true;
+}
+
+/** True for an action that is a gate run of its own, between the `write_pv` runs around it. */
+function splitsRuns(action: RuntimeAction): boolean {
+  return action.type === 'apply_staged' || action.type === 'restore_values';
+}
+
 /** The seconds of a `wait` action; 0 for any other. */
 function secondsOf(action: RuntimeAction): number {
   return action.type === 'wait' ? action.seconds : 0;
@@ -344,7 +465,8 @@ function secondsOf(action: RuntimeAction): number {
  * Execute `actions` in declaration order, awaiting each before the next.
  *
  * With a gate, the machine `write_pv` actions of a stretch of the list (the
- * whole list, or the part between two `apply_staged`) run as ONE gate run, at
+ * whole list, or the part between two actions that are runs of their own:
+ * `apply_staged`, `restore_values`) run as ONE gate run, at
  * the position of the first of them; after a decline, or a run that stopped
  * before writing them all, the rest of the list is skipped.
  */
@@ -355,7 +477,7 @@ export async function dispatchActions(
   const gate = ctx.gate ?? null;
   // The stretch each action belongs to: a new one starts after an apply_staged.
   let stretch = 0;
-  const stretchOf = actions.map((a) => (a.type === 'apply_staged' ? stretch++ : stretch));
+  const stretchOf = actions.map((a) => (splitsRuns(a) ? stretch++ : stretch));
   // The machine writes of the stretch of `index`, as one gate run, and the
   // waits that lie between two of them: each is the run's, carried by the
   // write after it (waits add up, to the millisecond).
@@ -408,6 +530,12 @@ export async function dispatchActions(
         if (!(await applyStaged(substituteMacros(action.scope, ctx.macros), ctx))) return;
         break;
       }
+      case 'save_values':
+        if (!(await saveValues(action, ctx))) return;
+        break;
+      case 'restore_values':
+        if (!(await restoreValues(action, ctx))) return;
+        break;
       case 'clear_staged': {
         const scope = substituteMacros(action.scope, ctx.macros);
         if (ctx.staging?.busy(scope)) return;

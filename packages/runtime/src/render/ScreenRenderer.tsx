@@ -70,6 +70,7 @@ import type {
   WriteGateService,
 } from '@slaclab/canopy-screen-widgets';
 import { isStagingAction, readNodeActions } from '../actions/staged.js';
+import { readPVValue } from '../actions/readValue.js';
 import type { RuntimeAction } from '../actions/staged.js';
 import { isGateBypass } from '../channels.js';
 import { childMacros, resolveScreenMacros, substituteMacros, substituteProps } from '../macros.js';
@@ -345,14 +346,16 @@ function wrapperAttributes(
 
 /**
  * Whether an action list holds a write that goes to the machine: a `write_pv`
- * to a machine channel, or an `apply_staged` (staged values are machine
- * channels' only).
+ * to a machine channel, an `apply_staged` (staged values are machine
+ * channels' only), or a `restore_values` with a machine channel.
  */
 function hasMachineWrite(actions: readonly RuntimeAction[], macros: MacroValues): boolean {
   return actions.some(
     (a) =>
       a.type === 'apply_staged' ||
-      (a.type === 'write_pv' && !isGateBypass(substituteMacros(a.pvName, macros)))
+      (a.type === 'write_pv' && !isGateBypass(substituteMacros(a.pvName, macros))) ||
+      (a.type === 'restore_values' &&
+        a.pvs.some((pv) => !isGateBypass(substituteMacros(pv, macros))))
   );
 }
 
@@ -750,6 +753,8 @@ function MountedNodeView({
         put: (pv: string) =>
           console.warn(`[canopy-screen-runtime] no PV service; write to '${pv}' ignored`),
       },
+      // What a save_values reads: the instance's channels, local ones included.
+      ...(pvService ? { readValue: (pv: string) => readPVValue(pvService, pv) } : {}),
       // Relative display files resolve against the declaring document.
       resolveManifest: (file) =>
         host.resolveManifest(resolveAgainstChain(embed.topScreenPath, embed.chain, file)),

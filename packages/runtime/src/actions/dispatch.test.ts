@@ -630,6 +630,189 @@ describe('wait', () => {
   });
 });
 
+describe('save_values and restore_values', () => {
+  const NOT_AVAILABLE = 'Saved values are not available here';
+
+  /** A store in memory, a reader over `live`, and a gate that records what it is told. */
+  function setup(
+    live: Record<string, number | string | null>,
+    answer: 'declined' | WriteOutcome[] = []
+  ) {
+    const ctx = makeCtx();
+    const saved = new Map<string, Record<string, unknown>>();
+    const { gate, runs, options } = fakeGate(ctx.calls, answer);
+    gate.refused = (text) => void ctx.calls.push(`refused ${text}`);
+    gate.said = (text) => void ctx.calls.push(`said ${text}`);
+    const full: ActionContext = {
+      ...ctx,
+      gate,
+      valueSets: {
+        save: async (name, values) => void saved.set(name, { ...values }),
+        load: async (name) => saved.get(name) ?? null,
+      },
+      readValue: async (pv) => live[pv] ?? null,
+    };
+    return { ctx: full, calls: ctx.calls, saved, runs, options, gate };
+  }
+
+  it('save_values stores the present value of every listed channel under the set', async () => {
+    const t = setup({ 'LI21:GAP': 25.5, 'LI21:MODE': 'user', OTHER: 1 });
+    await dispatchActions(
+      [
+        { type: 'save_values', set: '${P}-user', pvs: ['${P}:GAP', '$(P):MODE', '${P}:GAP'] },
+        { type: 'close_display' },
+      ],
+      t.ctx
+    );
+    expect([...t.saved]).toEqual([['LI21-user', { 'LI21:GAP': 25.5, 'LI21:MODE': 'user' }]]);
+    expect(t.calls).toEqual(['said LI21-user: 2 values saved', 'close']);
+    // A save writes nothing to the machine.
+    expect(t.runs).toEqual([]);
+  });
+
+  it('save_values saves nothing when a listed channel has no value, and stops the list', async () => {
+    const t = setup({ A: 1, B: null });
+    await dispatchActions(
+      [{ type: 'save_values', set: 'user', pvs: ['A', 'B'] }, { type: 'close_display' }],
+      t.ctx
+    );
+    expect(t.saved.size).toBe(0);
+    expect(t.calls).toEqual(['refused B: no value to save; nothing saved']);
+  });
+
+  it('save_values keeps an earlier save when a later one fails', async () => {
+    const t = setup({ A: 1 });
+    await dispatchActions([{ type: 'save_values', set: 'user', pvs: ['A'] }], t.ctx);
+    const failing: ActionContext = {
+      ...t.ctx,
+      valueSets: {
+        ...t.ctx.valueSets!,
+        save: async () => {
+          throw new Error('503 Service Unavailable');
+        },
+      },
+    };
+    await dispatchActions(
+      [{ type: 'save_values', set: 'user', pvs: ['A'] }, { type: 'close_display' }],
+      failing
+    );
+    expect(t.calls.at(-1)).toBe('refused user: not saved (503 Service Unavailable)');
+    expect(t.saved.get('user')).toEqual({ A: 1 });
+  });
+
+  it('both say so, and stop the list, where no store or no reader is provided', async () => {
+    for (const type of ['save_values', 'restore_values'] as const) {
+      const ctx = makeCtx();
+      await dispatchActions([{ type, set: 'user', pvs: ['A'] }, { type: 'close_display' }], ctx);
+      expect(ctx.calls).toEqual([`error ${NOT_AVAILABLE}`]);
+    }
+  });
+
+  it('restore_values writes the saved values of the listed channels as one run that always asks', async () => {
+    const t = setup({}, [outcome('confirmed'), outcome('confirmed')]);
+    t.saved.set('LI21-user', { 'LI21:GAP': 25.5, 'LI21:MODE': 'user', 'NOT:LISTED': 9 });
+    await dispatchActions(
+      [
+        { type: 'restore_values', set: '${P}-user', pvs: ['${P}:MODE', '${P}:GAP'] },
+        { type: 'close_display' },
+      ],
+      { ...t.ctx, dialog: { label: 'Restore' } }
+    );
+    // The screen's list says which channels and in which order; the store only holds values.
+    expect(t.runs).toEqual([
+      [
+        { pv: 'LI21:MODE', value: 'user' },
+        { pv: 'LI21:GAP', value: 25.5 },
+      ],
+    ]);
+    expect(t.options).toEqual([
+      {
+        confirm: true,
+        nameStopped: true,
+        stopUnlessConfirmed: true,
+        dialog: { label: 'Restore' },
+      },
+    ]);
+    expect(t.calls).toEqual(['run LI21:MODE=user,LI21:GAP=25.5', 'close']);
+  });
+
+  it('restore_values writes nothing when the set is missing or lacks a listed channel', async () => {
+    const t = setup({});
+    await dispatchActions(
+      [{ type: 'restore_values', set: 'user', pvs: ['A'] }, { type: 'close_display' }],
+      t.ctx
+    );
+    expect(t.calls).toEqual(['refused user: nothing saved under this name; nothing written']);
+
+    t.calls.length = 0;
+    t.saved.set('user', { A: 1, B: [1, 2], C: Number.NaN });
+    for (const pv of ['B', 'C', 'D']) {
+      await dispatchActions([{ type: 'restore_values', set: 'user', pvs: ['A', pv] }], t.ctx);
+    }
+    expect(t.calls).toEqual(
+      ['B', 'C', 'D'].map((pv) => `refused user: no saved value for ${pv}; nothing written`)
+    );
+    expect(t.runs).toEqual([]);
+  });
+
+  it('restore_values says so when the store cannot be read', async () => {
+    const t = setup({});
+    await dispatchActions([{ type: 'restore_values', set: 'user', pvs: ['A'] }], {
+      ...t.ctx,
+      valueSets: {
+        ...t.ctx.valueSets!,
+        load: async () => {
+          throw new Error('offline');
+        },
+      },
+    });
+    expect(t.calls).toEqual(['refused user: could not be read (offline); nothing written']);
+  });
+
+  it('a restore that was declined or stopped holds back the rest of the list', async () => {
+    for (const answer of ['declined', [outcome('confirmed'), outcome('mismatch')]] as const) {
+      const t = setup({}, answer === 'declined' ? answer : [...answer]);
+      t.saved.set('user', { A: 1, B: 2 });
+      await dispatchActions(
+        [{ type: 'restore_values', set: 'user', pvs: ['A', 'B'] }, { type: 'close_display' }],
+        t.ctx
+      );
+      expect(t.calls).toEqual(['run A=1,B=2']);
+    }
+  });
+
+  it('write_pv actions before and after a restore are runs of their own, in order', async () => {
+    const t = setup({}, [outcome('confirmed')]);
+    t.saved.set('user', { A: 1 });
+    await dispatchActions(
+      [
+        { type: 'write_pv', pvName: 'GRANT', value: 0 },
+        { type: 'restore_values', set: 'user', pvs: ['A'] },
+        { type: 'write_pv', pvName: 'GRANT', value: 1 },
+      ],
+      t.ctx
+    );
+    expect(t.calls).toEqual(['run GRANT=0', 'run A=1', 'run GRANT=1']);
+  });
+
+  it('with no gate, restore_values puts each value in order', async () => {
+    const t = setup({});
+    t.saved.set('user', { A: 1, 'loc://b': 'x' });
+    await dispatchActions([{ type: 'restore_values', set: 'user', pvs: ['A', 'loc://b'] }], {
+      ...t.ctx,
+      gate: null,
+    });
+    expect(t.calls).toEqual(['put A=1', 'put loc://b=x']);
+  });
+
+  it('with a gate, a local channel of a restore is put after the machine run', async () => {
+    const t = setup({}, [outcome('confirmed')]);
+    t.saved.set('user', { A: 1, 'loc://b': 'x' });
+    await dispatchActions([{ type: 'restore_values', set: 'user', pvs: ['loc://b', 'A'] }], t.ctx);
+    expect(t.calls).toEqual(['run A=1', 'put loc://b=x']);
+  });
+});
+
 describe('apply_staged and clear_staged', () => {
   beforeEach(() => {
     resetActionWarnings();
