@@ -7,9 +7,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   fetchManifest,
   fetchScreenDocument,
+  listedDocumentPath,
   makeResolveAsset,
   makeResolveScreen,
   pollManifest,
+  pollManifestTree,
   routerBasename,
   screensBaseUrl,
 } from './api.js';
@@ -207,5 +209,94 @@ describe('screensBaseUrl', () => {
     );
     expect(screensBaseUrl('/screens', 'http://h/u/x/panel/canopy/')).toBe('http://h/screens');
     expect(screensBaseUrl('https://cdn/s/', 'http://h/')).toBe('https://cdn/s');
+  });
+});
+
+describe('pollManifestTree', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const TREE = {
+    screens: [{ id: 'gtl/a', category: 'library', title: 'A' }],
+    navigation: [{ label: 'Ring', children: [{ screen: 'gtl/a' }] }],
+  };
+  const answer = (body: unknown, etag = '"t1"') =>
+    new Response(JSON.stringify(body), { status: 200, headers: { ETag: etag } });
+
+  it('asks for the tree view and returns its listing, navigation and ETag', async () => {
+    const fetchImpl = vi.fn(async () => answer(TREE));
+    vi.stubGlobal('fetch', fetchImpl);
+    const result = await pollManifestTree('http://h/base/', null);
+    expect(fetchImpl).toHaveBeenCalledWith('http://h/base/manifest.json?view=tree', {
+      cache: 'no-cache',
+    });
+    expect(result).toEqual({
+      changed: true,
+      listing: {
+        screens: [{ id: 'gtl/a', category: 'library', title: 'A', kind: 'ir' }],
+        navigation: TREE.navigation,
+      },
+      full: null,
+      etag: '"t1"',
+    });
+  });
+
+  it('is conditional on the tree view’s own ETag, and reads a 304 as unchanged', async () => {
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 304 }));
+    vi.stubGlobal('fetch', fetchImpl);
+    await expect(pollManifestTree('http://h/base', '"t1"')).resolves.toEqual({
+      changed: false,
+      supported: true,
+    });
+    expect(fetchImpl).toHaveBeenCalledWith('http://h/base/manifest.json?view=tree', {
+      cache: 'no-store',
+      headers: { 'If-None-Match': '"t1"' },
+    });
+  });
+
+  it('reads a rejected view as a server without it', async () => {
+    for (const status of [400, 404]) {
+      vi.stubGlobal('fetch', async () => new Response('{"code":"invalid_view"}', { status }));
+      await expect(pollManifestTree('http://h/base', null)).resolves.toEqual({
+        changed: false,
+        supported: false,
+      });
+    }
+  });
+
+  it('returns the whole manifest as such from a server that ignores the view', async () => {
+    const whole = {
+      screens: [
+        { id: 'a', kind: 'ir', category: 'drafts', title: 'A', path: 'screens/a.screen.json' },
+      ],
+    };
+    vi.stubGlobal('fetch', async () => answer(whole, '"m1"'));
+    const result = await pollManifestTree('http://h/base', null);
+    expect(result).toEqual({ changed: true, listing: whole, full: whole, etag: '"m1"' });
+  });
+
+  it('keeps a kind the view states', async () => {
+    vi.stubGlobal('fetch', async () =>
+      answer({ screens: [{ id: 'a', category: 'c', title: 'A', kind: 'code' }] })
+    );
+    const result = await pollManifestTree('http://h/base', null);
+    expect(result.changed && result.listing.screens[0]!.kind).toBe('code');
+  });
+
+  it('throws on a failed status and on a body without screens[]', async () => {
+    vi.stubGlobal('fetch', async () => new Response('', { status: 503 }));
+    await expect(pollManifestTree('http://h/base', null)).rejects.toThrow('503');
+    vi.stubGlobal('fetch', async () => answer({}));
+    await expect(pollManifestTree('http://h/base', null)).rejects.toThrow('screens[]');
+  });
+});
+
+describe('listedDocumentPath', () => {
+  it('is screens/<id>.screen.json under the category, and at the top for drafts', () => {
+    expect(listedDocumentPath({ category: 'library', id: 'ring/overview' })).toBe(
+      'library/screens/ring/overview.screen.json'
+    );
+    expect(listedDocumentPath({ category: 'drafts', id: 'panel' })).toBe(
+      'screens/panel.screen.json'
+    );
   });
 });

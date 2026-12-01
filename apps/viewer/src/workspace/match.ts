@@ -15,7 +15,7 @@
 // first token prefixing the first label word; then more label words prefixed
 // by some token; then list order.
 
-import type { ManifestScreen } from '../api.js';
+import type { ListedScreen } from '../api.js';
 import { isSubScreen } from '../screenList.js';
 
 /** What the matcher reads from an entry. */
@@ -103,7 +103,7 @@ export function rankEntries<E extends Matchable>(entries: readonly E[], query: s
  * categories, and not a sub-screen unless sub-screens are shown.
  */
 export function searchable(
-  entry: Pick<ManifestScreen, 'id' | 'category' | 'kind'>,
+  entry: Pick<ListedScreen, 'id' | 'category' | 'kind'>,
   options: { showSubScreens: boolean }
 ): boolean {
   if (entry.kind !== 'ir' || entry.category.startsWith('@')) return false;

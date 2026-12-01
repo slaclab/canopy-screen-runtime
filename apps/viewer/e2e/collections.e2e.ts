@@ -78,7 +78,7 @@ const treeSearch = (page: Page) => page.locator('#screen-tree-search');
 /** The top-level branch labels of the Browse tree, in order. */
 async function topBranches(page: Page): Promise<string[]> {
   return page
-    .locator('[role="tree"] > [role="treeitem"] > .nav-tree__row .nav-tree__label')
+    .locator('[role="tree"] > [role="treeitem"][aria-level="1"] > .nav-tree__row .nav-tree__label')
     .allTextContents();
 }
 
@@ -262,7 +262,7 @@ test.describe('Pinned', () => {
     await openWorkspace(page);
     // Pinned always renders, with an inert placeholder while empty.
     await expect.poll(() => topBranches(page)).toEqual(['Pinned', 'Tools', 'All screens']);
-    await expect(branch(page, 'pinned')).toContainText('Pin a screen with ☆');
+    await expect(tree(page).getByText('Pin a screen with ☆')).toBeVisible();
     const row = leaf(page, 'drafts/e2e-panel');
     await row.locator(':scope > .nav-tree__row').hover();
     await row.locator(':scope > .nav-tree__row').getByRole('button', { name: 'Pin' }).click();
@@ -270,9 +270,9 @@ test.describe('Pinned', () => {
     await expect(branch(page, 'pinned')).toBeVisible();
     await expect.poll(() => topBranches(page)).toEqual(['Pinned', 'Tools', 'All screens']);
     await expect(
-      branch(page, 'pinned').locator('li[data-member-key="screen:drafts/e2e-panel"]')
+      page.locator('li[data-group="pinned"][data-member-key="screen:drafts/e2e-panel"]')
     ).toBeVisible();
-    await expect(branch(page, 'pinned')).not.toContainText('Pin a screen with ☆');
+    await expect(tree(page).getByText('Pin a screen with ☆')).toHaveCount(0);
     await expect
       .poll(async () => (await collectionsState(collectionsApi)).pinned)
       .toEqual([{ screen: 'drafts/e2e-panel' }]);
@@ -479,7 +479,7 @@ test.describe('browser keys', () => {
     await expect(toggle).toBeChecked();
     await expect.poll(() => read(`${SHOW_SUB_SCREENS}:/x/y`)).toBe('1');
 
-    const lines = allScreens(page).locator('li[role="treeitem"]', {
+    const lines = page.locator('li[role="treeitem"].screen-tree__folder', {
       has: page.locator(':scope > .nav-tree__row .nav-tree__label', { hasText: /^lines$/ }),
     });
     await expect(lines).toHaveAttribute('aria-expanded', 'true');
@@ -539,16 +539,19 @@ test.describe('tree filter', () => {
     await expect(injector).toBeVisible();
 
     await treeSearch(page).fill('gun');
-    const trace = injector.locator('li[data-member-key^="tool:trace"]');
+    // The tree is a flat list: a member row says its group, it is not inside the branch's row.
+    const members = (prefix: string) =>
+      page.locator(`li[data-group="facility:injector"][data-member-key^="${prefix}"]`);
+    const trace = members('tool:trace');
     await expect(trace).toHaveCount(1);
     await expect(trace).toBeVisible();
     await expect(trace).toContainText('Gun high voltage and heater');
     // Its screen members do not match and drop out.
-    await expect(injector.locator('li[data-member-key^="screen:"]')).toHaveCount(0);
+    await expect(members('screen:')).toHaveCount(0);
     await expect(tree(page).getByText(/^No matches — try/)).toHaveCount(0);
 
     await treeSearch(page).fill('');
-    await expect(injector.locator('li[data-member-key^="screen:"]').first()).toBeVisible();
+    await expect(members('screen:').first()).toBeVisible();
   });
 });
 
@@ -750,7 +753,9 @@ test.describe('Recent', () => {
     await openWorkspace(page);
     const recent = branch(page, 'recent');
     await expect(recent).toBeVisible();
-    await expect(recent.locator('li[data-member-key^="screen:"]')).toHaveCount(2);
+    await expect(page.locator('li[data-group="recent"][data-member-key^="screen:"]')).toHaveCount(
+      2
+    );
 
     await recent.locator(':scope > .nav-tree__row').click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Clear recent' }).click();

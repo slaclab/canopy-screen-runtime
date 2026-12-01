@@ -40,7 +40,7 @@
 // Refetching the manifest once before an `unknown_target` stands is the
 // apply loop's: it calls precheckCommand again with the fresh manifest.
 
-import type { ManifestScreen } from '../api.js';
+import type { ListedScreen } from '../api.js';
 import { type Member, planOpenMany } from './collections.js';
 import { findTile } from '@slaclab/canopy-dock-engine';
 import type { Layout } from '@slaclab/canopy-dock-engine';
@@ -90,7 +90,7 @@ export interface PrecheckContext {
   /** False in chrome-off mode: the window keeps one tile and has no dock to drop into. */
   dock?: boolean;
   /** The manifest's screens (only kind 'ir' opens). */
-  screens: readonly ManifestScreen[];
+  screens: readonly ListedScreen[];
   /** The tools this viewer has configured (tools.ts ids). */
   tools: readonly string[];
   /** The collections the workspace lists. */
@@ -169,11 +169,7 @@ function isString(value: unknown): value is string {
 }
 
 /** The tab key `ref` (`<category>/<id>`) with `macros` opens, or null when the manifest lacks it. */
-function screenKey(
-  ref: string,
-  macros: unknown,
-  screens: readonly ManifestScreen[]
-): string | null {
+function screenKey(ref: string, macros: unknown, screens: readonly ListedScreen[]): string | null {
   const slash = ref.indexOf('/');
   if (slash <= 0 || ref.startsWith('@')) return null;
   const category = ref.slice(0, slash);

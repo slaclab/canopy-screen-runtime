@@ -502,7 +502,7 @@ describe('a config-default instance shows the member a save stores for it', () =
   it('Open all after save focuses, no duplicate (the toolQuery resolver)', () => {
     const before = run(live(), member({ screen: 'a/1' }, true));
     const plan = planOpenMany(before, [{ screen: 'a/1' }, DEFAULT_MEMBER], {
-      screens: [{ id: '1', kind: 'ir', title: 'One', category: 'a', path: 'a/1.json' }],
+      screens: [{ id: '1', kind: 'ir', title: 'One', category: 'a' }],
       tools: ['trace'],
       toolQuery: (tool) => (tool === 'trace' ? DEF : undefined),
     });

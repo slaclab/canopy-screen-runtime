@@ -32,6 +32,7 @@ import { createBackendBadgeStore } from '../backendBadge.js';
 import type { BackendBadgeStore } from '../backendBadge.js';
 import { ServicesContext } from '../services.js';
 import type { ViewerServices } from '../services.js';
+import { childItems } from '../test/treeDom.js';
 import { dockStorageKey } from './dock/storage.js';
 import { tabsStorageKey } from './tabs.js';
 import { KEEP_MOUNTED, mountedScreens } from './mountSet.js';
@@ -1717,14 +1718,15 @@ describe('WorkspacePage tool instances', () => {
       url: 'http://localhost:3000/views/correlation_orm',
       body: { name: 'ORM', query: 'x=HCM01&y=BPM1&y=BPM2', kind: 'correlation' },
     });
-    await waitFor(() =>
-      expect(
-        document.querySelector('[data-screen-key="@correlation"] [data-view-id="correlation_orm"]')
-      ).not.toBeNull()
-    );
-    expect(
-      document.querySelector('[data-screen-key="@trace"] [data-view-id="orm"]')
-    ).not.toBeNull();
+    // Each view is listed under its own tool (the tree is a flat list: a
+    // row's children are the deeper rows that follow it).
+    const viewsUnder = (tool: string) =>
+      childItems(document.querySelector(`[data-screen-key="${tool}"]`)).map((item) =>
+        item.getAttribute('data-view-id')
+      );
+    await waitFor(() => expect(viewsUnder('@correlation')).toContain('correlation_orm'));
+    expect(viewsUnder('@trace')).toContain('orm');
+    expect(viewsUnder('@trace')).not.toContain('correlation_orm');
     expect(tabTitles()).toEqual(['ORM']);
   });
 

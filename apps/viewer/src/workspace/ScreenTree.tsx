@@ -122,7 +122,7 @@ import {
   Time,
 } from '@carbon/icons-react';
 import { Checkbox, Menu, MenuItem, Modal, Search } from '@carbon/react';
-import type { ManifestScreen } from '../api.js';
+import type { ListedScreen } from '../api.js';
 import { EmbedThemeContext } from '../pages/EmbedPage.js';
 import {
   browserStorage,
@@ -198,7 +198,7 @@ export const REORDER_TYPE = 'application/x-canopy-collection-member';
 
 export interface ScreenTreeProps {
   /** The manifest's screens, unfiltered; null before the first manifest. */
-  screens: readonly ManifestScreen[] | null;
+  screens: readonly ListedScreen[] | null;
   /** The manifest's `navigation`, as served (navigation.ts validates it). */
   navigation?: unknown;
   /** The configured tools, in registry order; adds the Tools branch. */
@@ -421,7 +421,7 @@ function memberKeywords(member: Member): string[] {
 }
 
 /** The root folder: categories (and the flattened category's content). */
-function buildTree(screens: readonly ManifestScreen[]): Folder {
+function buildTree(screens: readonly ListedScreen[]): Folder {
   const root = emptyFolder('');
   for (const entry of screens) {
     let folder =
@@ -472,7 +472,7 @@ export type MemberStatus =
 /** A member's row status against the manifest (null: pending) and the served tools. */
 export function memberStatus(
   member: Member,
-  screens: readonly ManifestScreen[] | null,
+  screens: readonly ListedScreen[] | null,
   tools: readonly string[]
 ): MemberStatus {
   if ('tool' in member) {
@@ -1476,6 +1476,17 @@ export function ScreenTree({
   };
   walkExpanded(nodes);
 
+  // Every section header answers a right-click: one with no menu of its own
+  // (Tools, Screens) offers the fold its chevron does.
+  const sections = nodes.map((node): NavNode => {
+    if (node.onMenu || !node.children?.length) return node;
+    const open = expandedIds.has(node.id);
+    const fold = [{ label: open ? 'Collapse' : 'Expand', run: () => setExpanded(node.id, !open) }];
+    // openMenu reads the embed anchor only from the context-menu event.
+    // eslint-disable-next-line react-hooks/refs -- never called during render
+    return { ...node, onMenu: (x, y) => openMenu(x, y, fold) };
+  });
+
   // --- aria-selected ---
 
   const candidates = new Set<string>();
@@ -1542,7 +1553,8 @@ export function ScreenTree({
   };
   const onPointerOver = (event: ReactPointerEvent) => {
     const target = event.target as Element | null;
-    setRecentHover(!!target?.closest?.('[data-branch="recent"]'));
+    // The tree is a flat list: a Recent row is not inside the branch's own row.
+    setRecentHover(!!target?.closest?.(`[data-branch="recent"], [data-group="${GROUP_RECENT}"]`));
   };
 
   // Without a query: an empty library. With one: no row left in any branch.
@@ -1580,7 +1592,7 @@ export function ScreenTree({
         {nodes.length > 0 && (
           <NavTree
             label="Browse"
-            nodes={nodes}
+            nodes={sections}
             expanded={expandedIds}
             onExpandedChange={setExpanded}
             selectedId={selectedId}

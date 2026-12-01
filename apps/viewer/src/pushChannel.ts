@@ -8,6 +8,10 @@
 //   topic        capability            event
 //   manifest     manifest-events       {type: "manifest", etag}
 //   collections  collections-events    {type: "collections"}
+//
+// A hello also announces what the server can do beyond pushing
+// (`manifest-tree-view`: it serves the manifest's tree view). Whoever needs
+// to know listens for the capabilities of each stream that opens.
 
 export type PushTopic = 'manifest' | 'collections';
 
@@ -16,6 +20,9 @@ export const PUSH_CAPABILITY: Readonly<Record<PushTopic, string>> = {
   manifest: 'manifest-events',
   collections: 'collections-events',
 };
+
+/** Announced by a server that answers `manifest.json?view=tree` (api.ts: pollManifestTree). */
+export const TREE_VIEW_CAPABILITY = 'manifest-tree-view';
 
 /** While a topic is pushed, its loop polls only this often, as a safety net. */
 export const PUSH_SAFETY_POLL_MS = 60_000;
@@ -41,6 +48,8 @@ export interface PushChannel {
   /** The stream delivered an event of `type` (unknown types are ignored). */
   event(type: string, data: unknown): void;
   source(topic: PushTopic): PushSource;
+  /** `listener` runs with the capabilities of every stream that opens. Returns the unsubscribe. */
+  onOpened(listener: (capabilities: readonly string[]) => void): () => void;
 }
 
 /** An ETag as comparable text: no weak prefix, no quotes. */
@@ -69,9 +78,15 @@ export function createPushChannel(): PushChannel {
     for (const listener of [...listeners[topic]]) listener(etag);
   };
   const topics = Object.keys(PUSH_CAPABILITY) as PushTopic[];
+  const openings = new Set<(capabilities: readonly string[]) => void>();
   return {
+    onOpened(listener) {
+      openings.add(listener);
+      return () => void openings.delete(listener);
+    },
     opened(capabilities) {
       pushed = new Set(topics.filter((topic) => capabilities.includes(PUSH_CAPABILITY[topic])));
+      for (const listener of [...openings]) listener(capabilities);
       for (const topic of pushed) notify(topic, null);
     },
     closed() {

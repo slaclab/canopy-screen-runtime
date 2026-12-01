@@ -4,11 +4,16 @@
    colours and selection, so the tree follows its host's theme. The selected
    row is an accent bar on the accent tint, with accent text. */
 
-.nav-tree,
-.nav-tree__group {
+.nav-tree {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* Stands in for a run of rows that are not rendered (treeWindow.ts); its
+   height is set inline. */
+.nav-tree__gap {
+  pointer-events: none;
 }
 
 .nav-tree {

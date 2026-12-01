@@ -16,12 +16,18 @@ test.use({ viewport: { width: 1200, height: 800 } });
 const tree = (page: Page) => page.getByRole('navigation', { name: 'Screens' });
 const item = (page: Page, name: string) => tree(page).getByRole('treeitem', { name, exact: true });
 const row = (page: Page, name: string) => item(page, name).locator('> .nav-tree__row');
+/** The row named `name` after the row named `parent` (the tree is a flat list of rows). */
+const itemAfter = (page: Page, parent: string, name: string) =>
+  item(page, parent)
+    .locator('~ [role="treeitem"]')
+    .filter({ has: page.getByText(name, { exact: true }) })
+    .first();
 const screenRoot = (page: Page) =>
   page.locator('.viewer-canvas [data-testid="screen-root"]').locator('visible=true');
 /** The labels of the Screens branch's rows, in order. */
 const screenRows = (page: Page) =>
   tree(page)
-    .locator('[data-branch="screens"] [role="treeitem"] > .nav-tree__row .nav-tree__label')
+    .locator('[data-branch="screens"] ~ [role="treeitem"] > .nav-tree__row .nav-tree__label')
     .allTextContents();
 
 /** Serve the manifest with `navigation` (the fixture file unless given). */
@@ -97,9 +103,7 @@ test.describe('library navigation', () => {
     // The open screen sits in a group that starts collapsed: its path is opened and it is marked.
     await page.goto(`${PREFIX}embed/drafts/label-fit`);
     await expect(item(page, 'Checks')).toHaveAttribute('aria-expanded', 'true');
-    await expect(
-      item(page, 'Checks').getByRole('treeitem', { name: 'Label Fit', exact: true })
-    ).toHaveAttribute('aria-selected', 'true');
+    await expect(itemAfter(page, 'Checks', 'Label Fit')).toHaveAttribute('aria-selected', 'true');
 
     await row(page, 'Lines').getByTestId('nav-tree-chevron').click();
     await expect(item(page, 'Lines')).toHaveAttribute('aria-expanded', 'false');
@@ -134,9 +138,7 @@ test.describe('library navigation', () => {
     await row(page, 'All screens').click();
     await expect(item(page, 'All screens')).toHaveAttribute('aria-expanded', 'true');
     for (const name of ['lines', 'ops', 'Macro Panel', 'E2E Panel']) {
-      await expect(
-        item(page, 'All screens').getByRole('treeitem', { name, exact: true })
-      ).toBeVisible();
+      await expect(itemAfter(page, 'All screens', name)).toBeVisible();
     }
     // Remembered across a reload.
     await page.reload();

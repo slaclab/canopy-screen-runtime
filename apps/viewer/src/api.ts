@@ -28,6 +28,19 @@ export interface Manifest {
   navigation?: unknown;
 }
 
+/**
+ * What a list of screens needs of each one: the fields both views of the
+ * manifest carry (the tree view states no `kind`; every screen it lists is
+ * an IR screen).
+ */
+export type ListedScreen = Pick<ManifestScreen, 'id' | 'kind' | 'title' | 'category'>;
+
+/** The screens there are and the library's navigation: either view of the manifest. */
+export interface ScreenListing {
+  screens: ListedScreen[];
+  navigation?: unknown;
+}
+
 async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
   const response = await (init ? fetch(url, init) : fetch(url));
   if (!response.ok) {
@@ -42,20 +55,35 @@ function withSlash(baseUrl: string): string {
   return `${baseUrl.replace(/\/+$/, '')}/`;
 }
 
+/** A manifest with the validator it was answered with (null when the server sent none). */
+export interface ManifestRead {
+  manifest: Manifest;
+  etag: string | null;
+}
+
+/** The manifest and its ETag; `fresh` fetches past the HTTP cache (`cache: 'no-cache'`). */
+export async function readManifest(
+  baseUrl: string,
+  options?: { fresh?: boolean }
+): Promise<ManifestRead> {
+  const url = `${withSlash(baseUrl)}manifest.json`;
+  const response = await (options?.fresh ? fetch(url, { cache: 'no-cache' }) : fetch(url));
+  if (!response.ok) {
+    throw new Error(`${response.status} ${response.statusText} fetching ${url}`);
+  }
+  const data = (await response.json()) as Manifest;
+  if (!Array.isArray(data.screens)) {
+    throw new Error('manifest.json has no screens[] array');
+  }
+  return { manifest: data, etag: response.headers?.get('ETag') ?? null };
+}
+
 /** `fresh` fetches past the HTTP cache (`cache: 'no-cache'`). */
 export async function fetchManifest(
   baseUrl: string,
   options?: { fresh?: boolean }
 ): Promise<Manifest> {
-  const url = `${withSlash(baseUrl)}manifest.json`;
-  const data = (await fetchJson(
-    url,
-    options?.fresh ? { cache: 'no-cache' } : undefined
-  )) as Manifest;
-  if (!Array.isArray(data.screens)) {
-    throw new Error('manifest.json has no screens[] array');
-  }
-  return data;
+  return (await readManifest(baseUrl, options)).manifest;
 }
 
 /** One manifest poll: the manifest with its validator, or unchanged (a 304). */
@@ -87,6 +115,73 @@ export async function pollManifest(baseUrl: string, etag: string | null): Promis
     throw new Error('manifest.json has no screens[] array');
   }
   return { changed: true, manifest: data, etag: response.headers.get('ETag') };
+}
+
+/** The query that asks for the manifest's tree view. */
+export const TREE_VIEW_QUERY = '?view=tree';
+
+/**
+ * One poll of the manifest's tree view: the listing with its validator,
+ * unchanged (a 304), or `supported: false` from a server that has no such
+ * view. `full` is the whole manifest when that is what the server answered
+ * with (one that ignores the query), else null.
+ */
+export type ListingPoll =
+  | { changed: true; listing: ScreenListing; full: Manifest | null; etag: string | null }
+  | { changed: false; supported: boolean };
+
+/**
+ * Fetch the manifest's tree view (`manifest.json?view=tree`): every screen's
+ * `id`, `category` and `title` and the library's `navigation`, a fraction of
+ * the manifest's size, under an ETag of its own. Conditional on `etag` like
+ * `pollManifest`. A server without the view either rejects the query (400 or
+ * 404: `supported: false`) or ignores it and answers with the whole manifest,
+ * which is then returned as both the listing and `full`.
+ */
+export async function pollManifestTree(baseUrl: string, etag: string | null): Promise<ListingPoll> {
+  const url = `${withSlash(baseUrl)}manifest.json${TREE_VIEW_QUERY}`;
+  const init: RequestInit =
+    etag === null
+      ? { cache: 'no-cache' }
+      : { cache: 'no-store', headers: { 'If-None-Match': etag } };
+  const response = await fetch(url, init);
+  if (response.status === 304) return { changed: false, supported: true };
+  if (response.status === 400 || response.status === 404) {
+    return { changed: false, supported: false };
+  }
+  if (!response.ok) {
+    throw new Error(`${response.status} ${response.statusText} fetching ${url}`);
+  }
+  const data = (await response.json()) as {
+    screens?: (Omit<ListedScreen, 'kind'> & { kind?: string; path?: unknown })[];
+    navigation?: unknown;
+  };
+  if (!Array.isArray(data.screens)) {
+    throw new Error('manifest.json has no screens[] array');
+  }
+  const whole = data.screens.some((entry) => typeof entry.path === 'string');
+  for (const entry of data.screens) entry.kind ??= 'ir';
+  const listing = data as ScreenListing;
+  return {
+    changed: true,
+    listing,
+    full: whole ? (data as Manifest) : null,
+    etag: response.headers.get('ETag'),
+  };
+}
+
+/**
+ * Where the document of a screen listed in the tree view is, relative to the
+ * screens base. The tree view states no `path`; the server that serves it
+ * keeps every document at `screens/<id>.screen.json` under its category's
+ * directory, and the `drafts` category at the top of the base. The whole
+ * manifest's `path` stays the authority: this is for asking for a document
+ * before that manifest is held, and a path that turns out different costs
+ * one request nobody takes.
+ */
+export function listedDocumentPath(screen: Pick<ListedScreen, 'id' | 'category'>): string {
+  const directory = screen.category === 'drafts' ? '' : `${screen.category}/`;
+  return `${directory}screens/${screen.id}.screen.json`;
 }
 
 /** The absolute URL of the screen document at `path` (a manifest entry's path). */

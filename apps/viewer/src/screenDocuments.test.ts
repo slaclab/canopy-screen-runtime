@@ -6,6 +6,7 @@ import {
   PREFETCH_MAX,
   PREFETCH_TTL_MS,
   fetchManifestShared,
+  readManifestShared,
   loadScreenDocument,
   prefetchScreenDocument,
   resetScreenDocuments,
@@ -13,6 +14,7 @@ import {
 
 const BASE = 'http://h/drafts';
 const PATH = 'screens/a.screen.json';
+const ETAG = '"m1"';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let fail: boolean;
@@ -23,7 +25,9 @@ beforeEach(() => {
   fail = false;
   fetchMock = vi.fn(async (url: string) => {
     if (fail) return new Response('no', { status: 500, statusText: 'Down' });
-    if (url.endsWith('manifest.json')) return new Response('{"screens":[]}', { status: 200 });
+    if (url.endsWith('manifest.json')) {
+      return new Response('{"screens":[]}', { status: 200, headers: { ETag: ETAG } });
+    }
     return new Response(JSON.stringify({ id: url }), { status: 200 });
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -45,6 +49,25 @@ describe('fetchManifestShared', () => {
     await fetchManifestShared(BASE);
     await fetchManifestShared(BASE);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives a caller that may be served from the cache a fetch past it that is under way', async () => {
+    const [fresh, cached] = await Promise.all([
+      fetchManifestShared(BASE, { fresh: true }),
+      fetchManifestShared(BASE),
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(cached).toBe(fresh);
+  });
+
+  it('lets a caller join whatever read is under way, with the ETag it was answered with', async () => {
+    const [cached, joined] = await Promise.all([
+      fetchManifestShared(BASE),
+      readManifestShared(BASE, { fresh: true, join: true }),
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(joined.manifest).toBe(cached);
+    expect(joined.etag).toBe(ETAG);
   });
 
   it('keeps a fetch past the HTTP cache apart, and forgets a failed one', async () => {
@@ -77,6 +100,20 @@ describe('prefetchScreenDocument and loadScreenDocument', () => {
 
   it('does not take a fetch started for another rev', async () => {
     prefetchScreenDocument(BASE, PATH, 'r1');
+    await loadScreenDocument(BASE, PATH, 'r2');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('takes a fetch started without a rev for whatever rev the page holds', async () => {
+    prefetchScreenDocument(BASE, PATH);
+    await loadScreenDocument(BASE, PATH, 'r2');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('prefers the fetch started for its own rev', async () => {
+    prefetchScreenDocument(BASE, PATH);
+    prefetchScreenDocument(BASE, PATH, 'r2');
+    await loadScreenDocument(BASE, PATH, 'r2');
     await loadScreenDocument(BASE, PATH, 'r2');
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });

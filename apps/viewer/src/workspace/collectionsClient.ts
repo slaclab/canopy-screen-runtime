@@ -35,7 +35,7 @@
 //              the client prunes nothing.
 
 import type { Dispatch, RefObject } from 'react';
-import type { ManifestScreen } from '../api.js';
+import type { ListedScreen } from '../api.js';
 import type { PushSource } from '../pushChannel.js';
 import { checkCollection, memberKey, parseMember } from './collections.js';
 import type { CollectionRaw, Member, MemberKey, OpenManyPlan } from './collections.js';
@@ -198,7 +198,7 @@ export interface UseCollectionsOptions {
   stateRef: { readonly current: TabsState };
   dispatch: Dispatch<TabsAction>;
   /** The manifest's screens; null before the first manifest. */
-  screens: readonly ManifestScreen[] | null;
+  screens: readonly ListedScreen[] | null;
   /** The tools served here (configuredTools). */
   tools: readonly string[];
   /** False under `_canopyChrome=0` (latched). */

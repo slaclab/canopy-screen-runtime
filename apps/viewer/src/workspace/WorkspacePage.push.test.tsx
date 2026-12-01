@@ -39,6 +39,7 @@ vi.mock('../pages/ScreenPage.js', async (importOriginal) => {
 
 const BASE = 'https://host/screens';
 const MANIFEST_URL = `${BASE}/manifest.json`;
+const TREE_URL = `${BASE}/manifest.json?view=tree`;
 
 function manifest(title: string): Manifest {
   return {
@@ -68,12 +69,25 @@ class Stream {
 
 let streams: Stream[];
 let served: { body: Manifest; etag: string };
+/** The tree view, under its own ETag; the titles it lists are `served.body`'s. */
+let treeEtag: string;
 let manifestGets: number;
+/** Every request for the tree view, with the validator it carried. */
+let treeGets: (string | null)[];
+
+function conditional(init: RequestInit | undefined, etag: string, body: unknown): Response {
+  if (new Headers(init?.headers).get('If-None-Match') === etag) {
+    return new Response(null, { status: 304, headers: { ETag: etag } });
+  }
+  return new Response(JSON.stringify(body), { status: 200, headers: { ETag: etag } });
+}
 
 beforeEach(() => {
   streams = [];
   served = { body: manifest('Knob'), etag: '"m1"' };
+  treeEtag = '"t1"';
   manifestGets = 0;
+  treeGets = [];
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
   vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -81,15 +95,18 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === TREE_URL) {
+        treeGets.push(new Headers(init?.headers).get('If-None-Match'));
+        const screens = served.body.screens.map(({ id, category, title }) => ({
+          id,
+          category,
+          title,
+        }));
+        return conditional(init, treeEtag, { screens });
+      }
       if (String(input) !== MANIFEST_URL) return new Response('{}', { status: 200 });
       manifestGets += 1;
-      if (new Headers(init?.headers).get('If-None-Match') === served.etag) {
-        return new Response(null, { status: 304, headers: { ETag: served.etag } });
-      }
-      return new Response(JSON.stringify(served.body), {
-        status: 200,
-        headers: { ETag: served.etag },
-      });
+      return conditional(init, served.etag, served.body);
     })
   );
 });
@@ -165,7 +182,7 @@ describe('WorkspacePage with a pushing hub', () => {
     expect(manifestGets).toBe(4);
   });
 
-  it('stops the interval once the hello announces manifest-events, and fetches for an event', async () => {
+  it('stops the interval once the hello announces manifest-events, and fetches for an event (no tree view)', async () => {
     const stream = await renderWorkspace();
     const windowId = new URL(stream.url).searchParams.get('window');
     await act(async () =>
@@ -173,7 +190,7 @@ describe('WorkspacePage with a pushing hub', () => {
         epoch: 'e1',
         activeWindow: windowId,
         seq: 1,
-        capabilities: ['manifest-events', 'collections-events', 'manifest-tree-view'],
+        capabilities: ['manifest-events', 'collections-events'],
       })
     );
     await settle();
@@ -188,5 +205,46 @@ describe('WorkspacePage with a pushing hub', () => {
     await settle();
     expect(manifestGets).toBe(3);
     expect(treeTitles()).toContain('Knob, renamed');
+  });
+
+  it('draws the tree from the tree view once the hello announces it, and asks again for an event under the view’s own ETag', async () => {
+    const stream = await renderWorkspace();
+    const windowId = new URL(stream.url).searchParams.get('window');
+    await act(async () =>
+      stream.emit('hello', {
+        epoch: 'e1',
+        activeWindow: windowId,
+        seq: 1,
+        capabilities: ['manifest-events', 'collections-events', 'manifest-tree-view'],
+      })
+    );
+    await settle();
+    expect(treeGets).toEqual([null]);
+    expect(treeTitles()).toContain('Knob');
+    const whole = manifestGets;
+    await pass(5);
+    // Pushed: neither is polled on the interval.
+    expect(treeGets).toHaveLength(1);
+    expect(manifestGets).toBe(whole);
+
+    // The event names the whole manifest's ETag, which the tree view never
+    // has: the view is asked for under its own, and answers anew.
+    served = { body: manifest('Knob, renamed'), etag: '"m2"' };
+    treeEtag = '"t2"';
+    await act(async () => stream.emit('manifest', { type: 'manifest', etag: '"m2"' }));
+    await settle();
+    expect(treeGets).toEqual([null, '"t1"']);
+    expect(treeTitles()).toContain('Knob, renamed');
+    // A screen tab is open, so the whole manifest is revalidated too.
+    expect(manifestGets).toBe(whole + 1);
+
+    // A change the tree view does not show (a document's revision): a 304
+    // for the view, and the tree stays as it is.
+    served = { body: served.body, etag: '"m3"' };
+    await act(async () => stream.emit('manifest', { type: 'manifest', etag: '"m3"' }));
+    await settle();
+    expect(treeGets).toEqual([null, '"t1"', '"t2"']);
+    expect(treeTitles()).toContain('Knob, renamed');
+    expect(manifestGets).toBe(whole + 2);
   });
 });

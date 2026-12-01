@@ -128,7 +128,7 @@
 //              colliding ones, when ids are absent or repeat); a summary that
 //              collides with nothing stays unchanged.
 
-import type { ManifestScreen } from '../api.js';
+import type { ListedScreen } from '../api.js';
 import {
   freeInstance,
   instancesOf,
@@ -315,7 +315,7 @@ export function memberLabel(member: Member): string {
 export interface ResolveContext {
   state: TabsState;
   /** The manifest's screens; null before the first manifest (screen members are pending). */
-  screens: readonly ManifestScreen[] | null;
+  screens: readonly ListedScreen[] | null;
   /** The tools served here (tools.ts ids). */
   tools: readonly string[];
   /** The member keys the Browse tree renders now; a drop is honoured only for one of them. */
@@ -363,7 +363,7 @@ export function toolUnavailable(tool: string): string {
 
 function resolveScreen(
   member: ScreenMember,
-  screens: readonly ManifestScreen[] | null
+  screens: readonly ListedScreen[] | null
 ): { key: string } | { status: 'pending' } | { status: 'unresolved'; reason: string } {
   if (screens === null) return { status: 'pending' };
   const slash = member.screen.indexOf('/');

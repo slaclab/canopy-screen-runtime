@@ -29,8 +29,8 @@
    size, weight and colour at the row's height; every branch, collections
    included, adds the letter-spaced capitals, and a long name ellipsises (its
    row's title carries it in full). Every branch after the first is set off by
-   a rule. */
-.screen-tree [role='tree'] > .screen-tree__branch + .screen-tree__branch {
+   a rule; the tree is a flat list, so a branch says which it is in its set. */
+.screen-tree [role='tree'] > .screen-tree__branch:not([aria-posinset='1']) {
   border-top: 1px solid var(--canopy-border);
 }
 
