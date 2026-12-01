@@ -243,6 +243,7 @@ describe('pv-array-plot', () => {
       curves,
       yAxes: [{ label: 'µm' }],
       xLabels: ['BPM'],
+      xValues: [0.5, 2, 7.25],
       mode: 'bar',
       scale: 1e6,
     });
@@ -252,6 +253,7 @@ describe('pv-array-plot', () => {
       curves,
       yAxes: [{ label: 'µm' }],
       xLabels: ['BPM'],
+      xValues: [0.5, 2, 7.25],
       mode: 'bar',
       scale: 1e6,
     });
@@ -265,7 +267,7 @@ describe('pv-array-plot', () => {
 
   it('is in the manifest, not verbatim, with its consumed props', () => {
     expect(irMapManifest()['pv-array-plot']).toEqual({
-      consumes: ['title', 'curves', 'yAxes', 'xLabels', 'mode', 'scale'],
+      consumes: ['title', 'curves', 'yAxes', 'xLabels', 'xValues', 'mode', 'scale'],
       verbatim: false,
     });
   });
