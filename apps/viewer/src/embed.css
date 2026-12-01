@@ -3,7 +3,8 @@
    Carbon <Theme> zone, so only two things are left to say here: the document
    background, which sits above every zone and so cannot read a contract
    variable, and the lighter drop shadow under a screen on a light page.
-   EmbedPage sets html[data-theme='light']. */
+   The app sets html[data-theme] to light or dark; index.html's script sets it
+   before the first paint. */
 
 .viewer-embed {
   height: 100%;
@@ -13,6 +14,13 @@ html[data-theme='light'],
 html[data-theme='light'] body {
   /* canopy-allow-literal: document background */
   background: #ffffff;
+}
+
+/* The same backdrop index.html paints before the app has started. */
+html[data-theme='dark'],
+html[data-theme='dark'] body {
+  /* canopy-allow-literal: document background */
+  background: #161616;
 }
 
 html[data-theme='light'] .viewer-embed .viewer-screen > [data-testid='screen-root'],

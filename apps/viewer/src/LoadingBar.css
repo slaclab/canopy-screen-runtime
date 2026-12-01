@@ -1,0 +1,79 @@
+/* The loading bar (LoadingBar.tsx): 2 px on the top edge of its positioned
+   ancestor, a hairline track with an accent segment 40 % wide sweeping across
+   it. index.html carries an inline copy of the bar's rules for the time before
+   this sheet has loaded; main.structure.test.ts holds the two together. */
+
+.viewer-loading-bar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 1;
+  height: 2px;
+  overflow: hidden;
+  background: var(--canopy-border);
+  pointer-events: none;
+}
+
+.viewer-loading-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0 60% 0 0;
+  border-radius: 2px;
+  background: var(--canopy-accent);
+  animation: viewer-loading-sweep 1.6s ease-in-out infinite;
+}
+
+@keyframes viewer-loading-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(250%);
+  }
+}
+
+/* No motion asked for: the whole bar, still, at half strength. */
+@media (prefers-reduced-motion: reduce) {
+  .viewer-loading-bar::after {
+    inset: 0;
+    opacity: 0.5;
+    animation: none;
+  }
+}
+
+/* The status region the bar sits in, and its label. */
+.viewer-loading-status {
+  position: relative;
+}
+
+.viewer-loading-status__label {
+  display: block;
+  padding: 0.5rem 1rem;
+  color: var(--canopy-text-secondary);
+  pointer-events: none;
+}
+
+/* In the region for screen readers, not drawn. */
+.viewer-loading-status__label--quiet {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A screen's region takes no room in the page column: the bar lies on the top
+   edge of the pane and the label, when drawn, over the still-empty pane. */
+.viewer-page__loading {
+  flex: none;
+  z-index: 1;
+  height: 0;
+}
+
+@media print {
+  .viewer-loading-status {
+    display: none !important;
+  }
+}

@@ -322,7 +322,8 @@ describe('workspace routes', () => {
   it('shows the workspace, never a blank page, when the manifest cannot load', async () => {
     stubFetch({});
     renderAt('/');
-    expect(await screen.findByText('No screens to show.')).toBeTruthy();
+    expect(await screen.findByText('Could not load the screens. Trying again.')).toBeTruthy();
+    expect(screen.queryByText('No screens to show.')).toBeNull();
     expect(screen.getByTestId('workspace-empty')).toBeTruthy();
     expect(screen.queryByText('Page not found')).toBeNull();
   });

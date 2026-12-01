@@ -135,6 +135,8 @@ export interface ConditionalManifestPollOptions {
   scope?: unknown;
   /** The server's manifest events (pushChannel.ts); while active they replace the interval. */
   push?: PushSource;
+  /** Called when a poll fails (the loop keeps its last value and tries again). */
+  onError?: () => void;
 }
 
 /**
@@ -142,7 +144,8 @@ export interface ConditionalManifestPollOptions {
  * page is on screen (panelVisibility.ts) and at once when it comes back, conditionally on
  * the ETag it last saw, so an unchanged manifest is a bodiless 304 and
  * `onManifest` runs only for a changed one. A failed poll keeps the last
- * manifest and tries again on the next tick; one poll runs at a time. The
+ * manifest and tries again on the next tick (`onError` hears of it); one poll
+ * runs at a time. The
  * validator lives in the loop: a new base, `scope` or `enabled` starts over
  * with an unconditional fetch. `onManifest` gets the manifest with its ETag
  * (null from a server that sends none) and is read when a poll lands, so a
@@ -164,11 +167,13 @@ export function useConditionalPoll<T>(
   screensBaseUrl: string,
   poll: Poller<T>,
   onValue: (value: T, etag: string | null) => void,
-  { enabled = true, eager = false, scope, push }: ConditionalManifestPollOptions = {}
+  { enabled = true, eager = false, scope, push, onError }: ConditionalManifestPollOptions = {}
 ): void {
   const deliver = useRef(onValue);
+  const failed = useRef(onError);
   useLayoutEffect(() => {
     deliver.current = onValue;
+    failed.current = onError;
   });
   useEffect(() => {
     if (!enabled) return;
@@ -191,6 +196,7 @@ export function useConditionalPoll<T>(
         deliver.current(result.value, result.etag);
       } catch {
         // Missing manifest or network error: keep the last one, retry later.
+        if (!cancelled) failed.current?.();
       } finally {
         inFlight = false;
         if (again && !cancelled) {

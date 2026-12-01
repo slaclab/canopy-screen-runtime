@@ -4,9 +4,115 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Canopy Screens</title>
+    <!-- The first paint, before the bundle and config.json have loaded: a
+         backdrop in the theme the page was asked for and the loading bar of
+         src/LoadingBar.css on the top edge of the frame. The script after the
+         markup decides the theme (src/bootTheme.ts states the rule) and makes
+         the markup the anchor a host's stylesheet styles, so the backdrop and
+         the bar take the host's colours where a host supplies them; each has
+         a neutral value behind it. Where a content security policy blocks the
+         script or these rules the page still starts, in neutral colours.
+         React replaces #root's content on its first render; src/boot.ts marks
+         it failed when the page cannot start. -->
+    <style>
+      html,
+      body {
+        background: #ffffff;
+      }
+      @media (prefers-color-scheme: dark) {
+        html:not([data-theme]),
+        html:not([data-theme]) body {
+          background: #161616;
+        }
+      }
+      html[data-theme='dark'],
+      html[data-theme='dark'] body {
+        background: #161616;
+      }
+      .viewer-boot {
+        position: fixed;
+        inset: 0;
+        background: var(--canopy-host-bg-base, transparent);
+      }
+      .viewer-boot__bar {
+        position: fixed;
+        inset: 0 0 auto 0;
+        height: 2px;
+        overflow: hidden;
+        background: var(--canopy-host-border, rgb(128 128 128 / 0.25));
+      }
+      .viewer-boot__bar::after {
+        content: '';
+        position: absolute;
+        inset: 0 60% 0 0;
+        border-radius: 2px;
+        background: var(--canopy-host-accent, rgb(128 128 128));
+        animation: viewer-boot-sweep 1.6s ease-in-out infinite;
+      }
+      @keyframes viewer-boot-sweep {
+        from {
+          transform: translateX(-100%);
+        }
+        to {
+          transform: translateX(250%);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .viewer-boot__bar::after {
+          inset: 0;
+          opacity: 0.5;
+          animation: none;
+        }
+      }
+      .viewer-boot__label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      .viewer-boot[data-viewer-boot='failed'] .viewer-boot__bar {
+        display: none;
+      }
+      .viewer-boot[data-viewer-boot='failed'] .viewer-boot__label {
+        position: static;
+        display: block;
+        width: auto;
+        height: auto;
+        padding: 0.5rem 1rem;
+        clip-path: none;
+        white-space: normal;
+        color: var(--canopy-host-text-secondary, rgb(128 128 128));
+        font:
+          0.875rem/1.4 system-ui,
+          sans-serif;
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="viewer-boot" role="status" data-viewer-boot="loading">
+        <span class="viewer-boot__bar" aria-hidden="true"></span>
+        <span class="viewer-boot__label">Loading</span>
+      </div>
+      <script>
+        (function () {
+          try {
+            var id = new URLSearchParams(location.search).get('theme') || '';
+            var route = location.pathname.slice(new URL(document.baseURI).pathname.length);
+            var named = id === 'light' || /-light$/.test(id) ? 'light' : 'dark';
+            var mode = id !== '' ? named : /^s\//.test(route) ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', mode);
+            var boot = document.querySelector('[data-viewer-boot]');
+            boot.setAttribute('data-canopy-host-root', '');
+            boot.setAttribute('data-theme', /^[a-z0-9][a-z0-9-]{0,39}$/.test(id) ? id : mode);
+          } catch (e) {
+            /* neutral colours */
+          }
+        })();
+      </script>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

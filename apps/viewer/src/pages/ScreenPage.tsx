@@ -17,6 +17,14 @@
 // asked for has resolved or failed, with EMBED_QUIET_MS of quiet so the
 // embeds an embed brings are waited for too.
 //
+// From the moment a screen is asked for until that same signal, the loading
+// bar (LoadingBar.tsx) runs on the top edge of the pane: over the empty pane
+// while the document loads, over the drawn screen while its embeds resolve,
+// and again over the old render during an operator's reload. A draft's live
+// reload draws none. A load that fails ends the bar and shows its error. The
+// bar is a component of its own (ScreenLoading), so its coming and going
+// re-renders nothing of the screen.
+//
 // Loading: inside the workspace the document's path comes from the manifest
 // the workspace already keeps (SharedManifestContext), so the document is
 // requested at once; a page of its own reads the manifest first. Either way
@@ -37,6 +45,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { Link, useHref, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { PVServiceProvider } from '@slaclab/canopy-react';
@@ -53,11 +62,17 @@ import {
   parseRenderMode,
 } from '@slaclab/canopy-screen-runtime';
 import type { Manifest, ManifestScreen } from '../api.js';
-import { makeResolveAsset, makeResolveScreen, screenDocumentUrl } from '../api.js';
+import {
+  fetchScreenDocument,
+  makeResolveAsset,
+  makeResolveScreen,
+  screenDocumentUrl,
+} from '../api.js';
 import { useColorScheme } from '../colorSchemeContext.js';
 import type { ViewerConfig } from '../config.js';
 import { ErrorPanel, ScreenErrorBoundary } from '../ErrorPanel.js';
 import { InvalidScreenNotice } from '../InvalidScreenNotice.js';
+import { LOADING_TEXT_DELAY_MS, LoadingStatus } from '../LoadingBar.js';
 import { macrosFromSearch, RENDER_QUERY_PARAM } from '../macros.js';
 import { ScreenHeader } from '../ScreenHeader.js';
 import { usePrintFit } from '../screenActions/print.js';
@@ -137,16 +152,103 @@ type LoadState =
   // meets the contract. A document with problems still renders, under a notice.
   | { status: 'ready'; entry: ManifestScreen; screen: ScreenJSON; problems: readonly string[] };
 
+/** The load an operator is waiting for: one per screen and per reload of it. */
+function loadId(key: string, reloads: number): string {
+  return `${key}|${reloads}`;
+}
+
+/** Which load has settled, readable without re-rendering whoever writes it. */
+interface SettleSignal {
+  get: () => string | null;
+  set: (id: string) => void;
+  subscribe: (listener: () => void) => () => void;
+}
+
+function createSettleSignal(): SettleSignal {
+  let settled: string | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => settled,
+    set: (id) => {
+      if (id === settled) return;
+      settled = id;
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
+/**
+ * The pane's loading bar: up while the load `wanted` has no answer yet
+ * (`pending`), and after a document answered it until `signal` names it
+ * settled. The text is drawn only over an empty pane (no document yet), and
+ * only once the load has lasted LOADING_TEXT_DELAY_MS.
+ */
+function ScreenLoading({
+  signal,
+  wanted,
+  pending,
+  status,
+}: {
+  signal: SettleSignal;
+  wanted: string;
+  pending: boolean;
+  status: LoadState['status'];
+}) {
+  const settled = useSyncExternalStore(signal.subscribe, signal.get);
+  const busy = pending || (status === 'ready' && settled !== wanted);
+  if (!busy) return null;
+  return (
+    <LoadingStatus
+      // A new load starts the text's delay over.
+      key={wanted}
+      className="viewer-page__loading"
+      label="Loading screen…"
+      delayMs={LOADING_TEXT_DELAY_MS}
+      quiet={status !== 'loading'}
+    />
+  );
+}
+
+/** What a manifest says of a screen, as one comparable string; '' when it lists none. */
+function entrySignature(entry: ManifestScreen | undefined): string {
+  return entry ? `${entry.kind}|${entry.path}|${entry.rev ?? ''}` : '';
+}
+
+/** The state a document that arrived for `entry` gives the page. */
+function judged(entry: ManifestScreen, screen: ScreenJSON): LoadState {
+  if (!isSupportedSchemaVersion(screen.schemaVersion)) {
+    return {
+      status: 'error',
+      title: 'Schema version mismatch',
+      detail:
+        `'${entry.path}' declares schemaVersion ${String(screen.schemaVersion)}, ` +
+        `but this viewer speaks ${SUPPORTED_SCHEMA_VERSIONS.join(', ')}. Re-save the screen with a matching ` +
+        `canopy-screen-builder, or update the viewer.`,
+    };
+  }
+  return { status: 'ready', entry, screen, problems: validate(screen) };
+}
+
 function useScreenDocument(
   screensBaseUrl: string,
   category: string | undefined,
   id: string | undefined,
   reloads: number
-): { state: LoadState; generation: number } {
+): { state: LoadState; generation: number; wanted: string; answered: string | null } {
   // The result is tagged with the request it answered; a route change makes
   // it stale, so "loading" is derived instead of reset inside the effect.
   const key = `${screensBaseUrl}|${category}|${id}`;
-  const [loaded, setLoaded] = useState<{ key: string; state: LoadState } | null>(null);
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    reloads: number;
+    state: LoadState;
+    /** The entry the load used, when the workspace's manifest named it. */
+    kept: string | null;
+  } | null>(null);
   const current: LoadState = loaded && loaded.key === key ? loaded.state : { status: 'loading' };
 
   // Drafts only (a static site's entries carry no rev and are never polled):
@@ -160,13 +262,36 @@ function useScreenDocument(
   // never refetches the document (the generation above decides that).
   const shared = useContext(SharedManifestContext);
   const sharedManifest = useRef<Manifest | null>(null);
+  const keptNow = shared !== null && shared.base === screensBaseUrl ? shared.manifest : null;
   useLayoutEffect(() => {
-    sharedManifest.current =
-      shared !== null && shared.base === screensBaseUrl ? shared.manifest : null;
+    sharedManifest.current = keptNow;
   });
+
+  // The workspace hands out the manifest it last held while it asks for the
+  // current one, so a load can fail on an entry that is no longer true (a
+  // document that has moved since). Nothing watches a page that shows an
+  // error, so it would stay: the load is tried once more when the manifest
+  // then names the screen differently, or no longer at all.
+  const [retry, setRetry] = useState({ count: 0, over: '' });
+  const failedOn = loaded && loaded.key === key && current.status === 'error' ? loaded.kept : null;
+  const namedNow =
+    keptNow === null
+      ? null
+      : entrySignature(keptNow.screens.find((s) => s.category === category && s.id === id));
+  if (failedOn !== null && namedNow !== null && namedNow !== failedOn) {
+    // Once per disagreement: the try under way is not started again.
+    const over = `${key}|${failedOn}|${namedNow}`;
+    if (retry.over !== over) setRetry({ count: retry.count + 1, over });
+  }
+  const retries = retry.count;
 
   useEffect(() => {
     let cancelled = false;
+    // Set when the body came from a fetch nothing ties to the entry's rev.
+    // The entry in use when the workspace's manifest named it.
+    let keptEntry: string | null = null;
+    const check: { taken: { entry: ManifestScreen; screen: ScreenJSON } | null } = { taken: null };
+    let unverified = false;
 
     (async (): Promise<LoadState> => {
       // An operator's reload goes past the HTTP cache.
@@ -177,9 +302,9 @@ function useScreenDocument(
       // page without one (the /s/ deep link), or a screen that manifest does
       // not list yet, reads the manifest itself.
       const kept = sharedManifest.current;
-      const entry =
-        (kept ? named(kept) : undefined) ??
-        named(await fetchManifestShared(screensBaseUrl, { fresh }));
+      const keptNamed = kept ? named(kept) : undefined;
+      if (keptNamed) keptEntry = entrySignature(keptNamed);
+      const entry = keptNamed ?? named(await fetchManifestShared(screensBaseUrl, { fresh }));
       if (!entry) {
         return {
           status: 'error',
@@ -193,26 +318,41 @@ function useScreenDocument(
           detail: 'Only IR screens (.screen.json) are viewable in this version.',
         };
       }
-      const screen = await loadScreenDocument(screensBaseUrl, entry.path, entry.rev, { fresh });
-      if (!isSupportedSchemaVersion(screen.schemaVersion)) {
-        return {
-          status: 'error',
-          title: 'Schema version mismatch',
-          detail:
-            `'${entry.path}' declares schemaVersion ${String(screen.schemaVersion)}, ` +
-            `but this viewer speaks ${SUPPORTED_SCHEMA_VERSIONS.join(', ')}. Re-save the screen with a matching ` +
-            `canopy-screen-builder, or update the viewer.`,
-        };
-      }
-      return { status: 'ready', entry, screen, problems: validate(screen) };
+      const screen = await loadScreenDocument(screensBaseUrl, entry.path, entry.rev, {
+        fresh,
+        unverified: () => {
+          unverified = true;
+        },
+      });
+      if (unverified) check.taken = { entry, screen };
+      return judged(entry, screen);
     })().then(
       (next) => {
-        if (!cancelled) setLoaded({ key, state: next });
+        if (cancelled) return;
+        setLoaded({ key, reloads, state: next, kept: keptEntry });
+        // A body fetched before its rev was known (the press on a tree row
+        // asked for it ahead of the manifest) may be older than that rev,
+        // and no manifest will say so: the rev it names is the one held.
+        // The document is asked for once more, past the HTTP cache, now that
+        // the rev is in hand; whatever differs from the body shown replaces it.
+        const { taken } = check;
+        if (taken === null) return;
+        const shown = JSON.stringify(taken.screen);
+        fetchScreenDocument(screensBaseUrl, taken.entry.path, { fresh: true }).then(
+          (latest) => {
+            if (cancelled || JSON.stringify(latest) === shown) return;
+            setLoaded({ key, reloads, state: judged(taken.entry, latest), kept: keptEntry });
+          },
+          // The body shown stays; the next rev change reloads as always.
+          () => {}
+        );
       },
       (err: unknown) => {
         if (!cancelled)
           setLoaded({
             key,
+            reloads,
+            kept: keptEntry,
             state: {
               status: 'error',
               title: 'Could not load the screen',
@@ -225,9 +365,15 @@ function useScreenDocument(
     return () => {
       cancelled = true;
     };
-  }, [screensBaseUrl, category, id, key, generation, reloads]);
+  }, [screensBaseUrl, category, id, key, generation, reloads, retries]);
 
-  return { state: current, generation };
+  return {
+    state: current,
+    generation,
+    wanted: loadId(key, reloads),
+    // The load the state on screen answered; a draft's live reload keeps it.
+    answered: loaded && loaded.key === key ? loadId(key, loaded.reloads) : null,
+  };
 }
 
 export function ScreenPage({
@@ -284,7 +430,12 @@ export function ScreenPage({
   // the count), so every widget resubscribes its PVs.
   const [reloads, setReloads] = useState(0);
   const reload = useCallback(() => setReloads((n) => n + 1), []);
-  const { state, generation } = useScreenDocument(screensBaseUrl, category, id, reloads);
+  const { state, generation, wanted, answered } = useScreenDocument(
+    screensBaseUrl,
+    category,
+    id,
+    reloads
+  );
 
   // loc:// locals are screen-scoped (EDM window-local lifetime): every screen
   // gets its own scope, cleared when the rendered screen changes or the page
@@ -358,6 +509,8 @@ export function ScreenPage({
     onReadyRef.current = onReady;
   });
   const settledFor = useRef<LoadState | null>(null);
+  // Tells the loading bar, which alone re-renders for it.
+  const [settleSignal] = useState(createSettleSignal);
   useEffect(() => {
     if (state.status === 'loading' || settledFor.current === state) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -366,6 +519,7 @@ export function ScreenPage({
       timer = setTimeout(() => {
         if (embeds.current.pending > 0 || settledFor.current === state) return;
         settledFor.current = state;
+        if (answered !== null) settleSignal.set(answered);
         onReadyRef.current?.();
       }, EMBED_QUIET_MS);
     };
@@ -376,7 +530,8 @@ export function ScreenPage({
       clearTimeout(timer);
       if (counter.onSettle === check) counter.onSettle = null;
     };
-  }, [state]);
+    // `answered` changes only together with `state`.
+  }, [state, answered, settleSignal]);
   const resolveAsset = useMemo(
     () =>
       state.status === 'ready' ? makeResolveAsset(screensBaseUrl, state.entry.path) : undefined,
@@ -518,6 +673,12 @@ export function ScreenPage({
         // box, so the notice takes its height from the column, not the fit.
         <InvalidScreenNotice path={state.entry.path} problems={state.problems} />
       )}
+      <ScreenLoading
+        signal={settleSignal}
+        wanted={wanted}
+        pending={answered !== wanted}
+        status={state.status}
+      />
       <main
         ref={zoomed ? setScroller : undefined}
         className={
@@ -526,7 +687,6 @@ export function ScreenPage({
           (zoomed && fittingWidth ? ' viewer-content--fit-width' : '')
         }
       >
-        {state.status === 'loading' && <p className="viewer-loading">Loading screen…</p>}
         {state.status === 'error' && <ErrorPanel title={state.title} detail={state.detail} />}
         {state.status === 'ready' && (
           <ScreenErrorBoundary screenId={state.screen.id}>

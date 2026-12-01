@@ -104,10 +104,44 @@ describe('prefetchScreenDocument and loadScreenDocument', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('takes a fetch started without a rev for whatever rev the page holds', async () => {
+  it('takes a fetch started without a rev, and says that nothing ties its body to the rev', async () => {
+    const unverified = vi.fn();
     prefetchScreenDocument(BASE, PATH);
-    await loadScreenDocument(BASE, PATH, 'r2');
+    await loadScreenDocument(BASE, PATH, 'r2', { unverified });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(unverified).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not call a body unverified that was fetched for the rev, or by the load itself', async () => {
+    const unverified = vi.fn();
+    prefetchScreenDocument(BASE, PATH, 'r2');
+    await loadScreenDocument(BASE, PATH, 'r2', { unverified });
+    await loadScreenDocument(BASE, PATH, 'r2', { unverified });
+    // A load that itself holds no rev asked for exactly what the fetch was started for.
+    prefetchScreenDocument(BASE, PATH);
+    await loadScreenDocument(BASE, PATH, undefined, { unverified });
+    expect(unverified).not.toHaveBeenCalled();
+  });
+
+  it('does not call the body unverified when the started fetch failed and the load fetched again', async () => {
+    const unverified = vi.fn();
+    fail = true;
+    prefetchScreenDocument(BASE, PATH);
+    fail = false;
+    await loadScreenDocument(BASE, PATH, 'r2', { unverified });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(unverified).not.toHaveBeenCalled();
+  });
+
+  it('starts a fetch without a rev anew on every call, and hands out the last', async () => {
+    prefetchScreenDocument(BASE, PATH);
+    prefetchScreenDocument(BASE, PATH);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await loadScreenDocument(BASE, PATH, 'r2');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // Taken once: the next load fetches for itself.
+    await loadScreenDocument(BASE, PATH, 'r2');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('prefers the fetch started for its own rev', async () => {

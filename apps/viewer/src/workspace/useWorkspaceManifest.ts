@@ -36,6 +36,11 @@
 // nothing re-renders and nothing is serialised. Only a server that sends no
 // ETag (every poll then answers 200) falls back to comparing the content.
 //
+// `status` says where the listing's first load stands: 'loading' until an
+// answer is adopted, 'failed' once a poll has failed with none adopted yet
+// (the loop keeps trying, and the first answer makes it 'ready'), 'ready'
+// from then on. A later poll, failed or not, never leaves 'ready'.
+//
 // `channel`: the page's push channel. While the server's manifest events flow
 // the intervals stand down and each loop asks when an event says the manifest
 // changed. An event names the whole manifest's ETag: the manifest loop skips
@@ -105,9 +110,14 @@ export interface WorkspaceManifestOptions {
   wholeWanted?: boolean;
 }
 
+/** Where the listing's first load stands (see the header). */
+export type ListingStatus = 'loading' | 'failed' | 'ready';
+
 export interface WorkspaceManifest {
   /** The screens there are and the navigation; null before the first answer. */
   listing: ScreenListing | null;
+  /** Where the listing's first load stands. */
+  status: ListingStatus;
   /**
    * The whole manifest; null before its first answer and while nothing wants
    * it. When something wants it again the one last answered is handed out at
@@ -216,6 +226,8 @@ export function useWorkspaceManifest(
     };
   }, []);
 
+  // The base whose listing poll last failed; only read while none is held.
+  const [failedBase, setFailedBase] = useState<string | null>(null);
   const [listed, setListed] = useState<Held<NonNullable<Listed>> | null>(null);
   const adoptListed = useCallback(
     (value: Listed, etag: string | null) => {
@@ -223,6 +235,8 @@ export function useWorkspaceManifest(
       // manifest is polled from here on (a new poller starts the loop over).
       if (value === null || (treeView && value.whole !== null)) setTreeView(false);
       if (value === null) return;
+      // Loaded: a later return to this base starts as loading, not as failed.
+      setFailedBase((prev) => (prev === screensBaseUrl ? null : prev));
       if (value.whole !== null) adoptWhole(value.whole, etag);
       setListed((prev) =>
         prev && unchanged(prev, screensBaseUrl, value, etag)
@@ -233,7 +247,12 @@ export function useWorkspaceManifest(
     [screensBaseUrl, treeView, setTreeView, adoptWhole]
   );
   const pollListing = treeView ? pollTreeListing : pollWholeListing;
-  useConditionalPoll(screensBaseUrl, pollListing, adoptListed, { eager: true, push });
+  const onListingError = useCallback(() => setFailedBase(screensBaseUrl), [screensBaseUrl]);
+  useConditionalPoll(screensBaseUrl, pollListing, adoptListed, {
+    eager: true,
+    push,
+    onError: onListingError,
+  });
 
   // The whole manifest beside a tree-view listing, while something wants it.
   const apart = treeView && wholeWanted;
@@ -267,6 +286,7 @@ export function useWorkspaceManifest(
   const fresh = (!treeView || apart) && whole && whole.base === screensBaseUrl ? whole.value : null;
   return {
     listing: held?.listing ?? null,
+    status: held ? 'ready' : failedBase === screensBaseUrl ? 'failed' : 'loading',
     manifest: fresh,
     treeView,
     refetch,

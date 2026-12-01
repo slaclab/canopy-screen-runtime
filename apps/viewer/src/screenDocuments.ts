@@ -12,7 +12,10 @@
 //              PREFETCH_MAX are kept, so nothing is fetched on speculation
 //              beyond the row the operator pressed. A reload past the HTTP
 //              cache (`fresh`) never takes it, and a failed one is forgotten:
-//              the page fetches for itself.
+//              the page fetches for itself. A fetch started without a rev was
+//              sent before anyone read the rev the page will hold, so its
+//              body may be older than that rev: the page is told, and checks
+//              the body against the server once (ScreenPage).
 
 import type { ScreenJSON } from '@slaclab/canopy-screen-ir';
 import type { Manifest, ManifestRead } from './api.js';
@@ -75,7 +78,8 @@ function documentKey(baseUrl: string, path: string, rev: string | undefined): st
 /**
  * Starts fetching the screen document at `path` (its manifest entry's `rev`),
  * unless already started. Without a `rev` the fetch is for whatever the
- * document is now: a page that knows the revision still takes it.
+ * document is now, and every call starts a new one in place of the last: an
+ * earlier press may have fetched a document that has been written since.
  */
 export function prefetchScreenDocument(baseUrl: string, path: string, rev?: string): void {
   const key = documentKey(baseUrl, path, rev);
@@ -83,7 +87,8 @@ export function prefetchScreenDocument(baseUrl: string, path: string, rev?: stri
   for (const [other, entry] of started) {
     if (now - entry.at > PREFETCH_TTL_MS) started.delete(other);
   }
-  if (started.has(key)) return;
+  if (rev === undefined) started.delete(key);
+  else if (started.has(key)) return;
   const document = fetchScreenDocument(baseUrl, path);
   // The page that takes it handles the failure; an untaken one is dropped.
   document.catch(() => {
@@ -97,24 +102,37 @@ export function prefetchScreenDocument(baseUrl: string, path: string, rev?: stri
  * The screen document at `path`: the fetch `prefetchScreenDocument` started
  * for the same base, path and rev when there is one, else a fetch of its own.
  * A fetch started without a rev (by a caller that held no manifest entry yet)
- * serves any rev: it was asked for moments ago, and the revision the page
- * holds is checked against the next manifest as always. `fresh` fetches past
- * the HTTP cache and never takes a started fetch.
+ * is taken for any rev, and `unverified` is called: that request was sent
+ * before the caller's manifest was read, so the document may have been
+ * written between the two and the body be older than `rev`. No later
+ * manifest shows that, since the rev it names is the one the caller already
+ * holds; the caller has to ask for the document again to know. `fresh`
+ * fetches past the HTTP cache and never takes a started fetch.
  */
 export function loadScreenDocument(
   baseUrl: string,
   path: string,
   rev: string | undefined,
-  options?: { fresh?: boolean }
+  options?: { fresh?: boolean; unverified?: () => void }
 ): Promise<ScreenJSON> {
   const exact = documentKey(baseUrl, path, rev);
   const key = started.has(exact) ? exact : documentKey(baseUrl, path, undefined);
   const early = started.get(key);
   started.delete(key);
   if (!options?.fresh && early && Date.now() - early.at <= PREFETCH_TTL_MS) {
-    return early.document.catch(() => fetchScreenDocument(baseUrl, path));
+    // A started fetch that fails is replaced by one sent now, which is verified.
+    let replaced = false;
+    return early.document
+      .catch(() => {
+        replaced = true;
+        return fetchScreenDocument(baseUrl, path);
+      })
+      .then((document) => {
+        if (key !== exact && !replaced) options?.unverified?.();
+        return document;
+      });
   }
-  return fetchScreenDocument(baseUrl, path, options);
+  return fetchScreenDocument(baseUrl, path, options?.fresh ? { fresh: true } : undefined);
 }
 
 /** Forgets every shared fetch (tests). */

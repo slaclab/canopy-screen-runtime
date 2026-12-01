@@ -77,6 +77,15 @@
   color: var(--canopy-accent);
 }
 
+/* The listing's first load: the bar on the top edge of the tree area (a box
+   without height above the scrolling body), the text where the empty
+   library's would be. */
+.screen-tree__loading-edge {
+  position: relative;
+  flex: none;
+  height: 0;
+}
+
 .screen-tree__empty {
   padding: 0.5rem 1rem;
   color: var(--canopy-text-secondary);

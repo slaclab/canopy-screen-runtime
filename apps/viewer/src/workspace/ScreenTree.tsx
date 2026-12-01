@@ -123,6 +123,7 @@ import {
 } from '@carbon/icons-react';
 import { Checkbox, Menu, MenuItem, Modal, Search } from '@carbon/react';
 import type { ListedScreen } from '../api.js';
+import { LoadingBar } from '../LoadingBar.js';
 import { EmbedThemeContext } from '../pages/EmbedPage.js';
 import {
   browserStorage,
@@ -168,6 +169,7 @@ import { useHostCapabilities } from './host/hostCapabilities.js';
 import { formatShortcut, isMac } from '../screenActions/shortcuts.js';
 import { compactChains } from './treeCompaction.js';
 import type { Collection, CollectionsApi } from './useCollections.js';
+import type { ListingStatus } from './useWorkspaceManifest.js';
 import './ScreenTree.css';
 
 /** What the Browse tree uses of the collections hook. */
@@ -199,6 +201,13 @@ export const REORDER_TYPE = 'application/x-canopy-collection-member';
 export interface ScreenTreeProps {
   /** The manifest's screens, unfiltered; null before the first manifest. */
   screens: readonly ListedScreen[] | null;
+  /**
+   * Where the listing's first load stands (default 'ready'). While 'loading'
+   * the tree shows the loading bar on its top edge and "Loading screens", and
+   * after a failed first load an error, where the empty library's text would
+   * be: no screens yet is not no screens.
+   */
+  listing?: ListingStatus;
   /** The manifest's `navigation`, as served (navigation.ts validates it). */
   navigation?: unknown;
   /** The configured tools, in registry order; adds the Tools branch. */
@@ -280,6 +289,10 @@ export function sidebarHint(mac: boolean = isMac): string {
 
 /** The filter's no-match message, before the Quick open button. */
 export const NO_MATCHES_PREFIX = 'No matches \u2014 try ';
+/** The tree's text while the listing's first load is under way. */
+export const LOADING_SCREENS_TEXT = 'Loading screens';
+/** The tree's text after the listing's first load failed (the poll keeps trying). */
+export const LISTING_FAILED_TEXT = 'Could not load the screens. Trying again.';
 
 /** The collapsed set's record name (a storageKey name). */
 export const COLLAPSED_STORAGE_NAME = 'canopy-viewer:tree-collapsed';
@@ -622,6 +635,7 @@ function collectionNode(
 
 export function ScreenTree({
   screens: manifest,
+  listing = 'ready',
   navigation,
   tools = NO_TOOLS,
   onOpen,
@@ -1584,6 +1598,12 @@ export function ScreenTree({
           )}
         </div>
       )}
+      {listing === 'loading' && (
+        // Outside the scrolling body, so the bar stays on its top edge.
+        <div className="screen-tree__loading-edge">
+          <LoadingBar />
+        </div>
+      )}
       <div
         className="screen-tree__body"
         onPointerOver={live ? onPointerOver : undefined}
@@ -1599,7 +1619,17 @@ export function ScreenTree({
             idPrefix="screen-tree-"
           />
         )}
-        {empty && (
+        {listing === 'loading' && (
+          <p className="screen-tree__empty" role="status">
+            {LOADING_SCREENS_TEXT}
+          </p>
+        )}
+        {listing === 'failed' && (
+          <p className="screen-tree__empty" role="alert">
+            {LISTING_FAILED_TEXT}
+          </p>
+        )}
+        {listing === 'ready' && empty && (
           <p className="screen-tree__empty">
             {q === '' ? (
               'No screens to show.'
