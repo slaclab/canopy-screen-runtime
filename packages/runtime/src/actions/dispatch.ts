@@ -44,8 +44,14 @@
 // does not list is never written. Either one that cannot do its work says why
 // and skips the rest of its list.
 //
-// Order: a list runs in the order it is written. An `apply_staged` or a
-// `restore_values` splits the list's `write_pv` actions: those before it are
+// `queue_plan` asks the gate's plan queue to take a plan with the action's
+// arguments (macros substituted in the name and in every string argument).
+// The gate treats it as it treats a run of writes; a plan that was not
+// queued skips the rest of the list. With no gate, or a gate with no plan
+// queue, the press says so.
+//
+// Order: a list runs in the order it is written. An `apply_staged`, a
+// `restore_values` or a `queue_plan` splits the list's `write_pv` actions: those before it are
 // one run, sent before its run, and those after it are another, sent after
 // it and held back when it stops. A list with neither is one run, as it
 // always was.
@@ -72,6 +78,8 @@ import { substituteMacros } from '../macros.js';
 import type { RuntimeAction } from './staged.js';
 import { asSavedValue } from './valueSets.js';
 import type { SavedValue, ValueSetAction, ValueSetStore } from './valueSets.js';
+import { mapPlanStrings } from './plan.js';
+import type { QueuePlanAction } from './plan.js';
 import { wait } from './wait.js';
 
 type MaybePromise<T> = T | Promise<T>;
@@ -451,9 +459,35 @@ async function restoreValues(action: ValueSetAction, ctx: ActionContext): Promis
   return true;
 }
 
+/** Shown for a `queue_plan` where there is no gate, or the gate has no plan queue. */
+const PLANS_NOT_AVAILABLE = 'Plans cannot be queued from here';
+
+/** Ask the plan queue to take the action's plan. False unless it was queued. */
+async function queuePlan(action: QueuePlanAction, ctx: ActionContext): Promise<boolean> {
+  const gate = ctx.gate ?? null;
+  if (gate?.queuePlan === undefined) {
+    ctx.showError(PLANS_NOT_AVAILABLE);
+    return false;
+  }
+  const substitute = (text: string) => substituteMacros(text, ctx.macros);
+  const request = {
+    plan: substitute(action.plan),
+    args: mapPlanStrings(action.args ?? {}, substitute) as Record<string, unknown>,
+  };
+  const options = clickOptions(ctx);
+  const result = await (
+    options === undefined ? gate.queuePlan(request) : gate.queuePlan(request, options)
+  ).catch(() => 'refused' as const);
+  return result === 'queued';
+}
+
 /** True for an action that is a gate run of its own, between the `write_pv` runs around it. */
 function splitsRuns(action: RuntimeAction): boolean {
-  return action.type === 'apply_staged' || action.type === 'restore_values';
+  return (
+    action.type === 'apply_staged' ||
+    action.type === 'restore_values' ||
+    action.type === 'queue_plan'
+  );
 }
 
 /** The seconds of a `wait` action; 0 for any other. */
@@ -466,7 +500,7 @@ function secondsOf(action: RuntimeAction): number {
  *
  * With a gate, the machine `write_pv` actions of a stretch of the list (the
  * whole list, or the part between two actions that are runs of their own:
- * `apply_staged`, `restore_values`) run as ONE gate run, at
+ * `apply_staged`, `restore_values`, `queue_plan`) run as ONE gate run, at
  * the position of the first of them; after a decline, or a run that stopped
  * before writing them all, the rest of the list is skipped.
  */
@@ -530,6 +564,9 @@ export async function dispatchActions(
         if (!(await applyStaged(substituteMacros(action.scope, ctx.macros), ctx))) return;
         break;
       }
+      case 'queue_plan':
+        if (!(await queuePlan(action, ctx))) return;
+        break;
       case 'save_values':
         if (!(await saveValues(action, ctx))) return;
         break;

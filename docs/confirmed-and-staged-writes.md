@@ -7,9 +7,10 @@ icon: lucide/pencil-line
 A screen can ask the operator to confirm a write, and it can collect several
 typed values and write them together. Four things in a screen document do
 this: the node props `confirmWrites` and `stage`, and the actions
-`apply_staged` and `clear_staged`. Three more actions shape a press:
-`wait` states a pause between two writes, and `save_values` and
-`restore_values` keep a set of values and write it back. Four more node props word the dialog:
+`apply_staged` and `clear_staged`. Four more actions shape a press:
+`wait` states a pause between two writes, `save_values` and
+`restore_values` keep a set of values and write it back, and `queue_plan`
+asks the plan queue to take a plan. Four more node props word the dialog:
 `confirmTitle`, `confirmText`, `confirmVerb` and `confirmKind`.
 
 None of them changes how a value reaches the control system. Every write is
@@ -388,6 +389,95 @@ route, relative to the viewer:
   the viewer shows.
 - The host keeps one store per control target: values saved against one
   target are never served for another.
+
+## Queueing a plan: `queue_plan`
+
+A sequence too long for an action list (many ordered writes, waits, reads
+that feed writes) is a plan. A press can ask the plan queue to take one:
+
+```json
+{
+  "id": "user-mode",
+  "type": "regular-button",
+  "geometry": { "x": 20, "y": 70, "width": 160, "height": 32 },
+  "props": {
+    "label": "Load user mode",
+    "confirmText": "The plan sets every supply of ${DEV} to its user value.",
+    "actions": [
+      {
+        "type": "queue_plan",
+        "plan": "load_mode",
+        "args": { "device": "${DEV}", "mode": "user", "steps": 12 }
+      }
+    ]
+  }
+}
+```
+
+- `plan` is the plan's name in the queue's catalogue; `args` its arguments by
+  name (any JSON values; absent: none). Macros are substituted in the name
+  and in every string argument.
+- **It goes the way of a write.** The node is disabled while writes are not
+  accepted. The confirmation dialog opens under the rule for writes
+  (`confirmWrites` on the node, the deployment's setting, the control
+  session) and is worded by the same four props; it shows the plan and each
+  argument. A dialog that is open when the control target or the write state
+  changes closes and queues nothing.
+- **The press only queues.** Whether and when the queue runs the plan is the
+  queue's business, as for a plan queued from anywhere else. The summary
+  says "queued: <plan>", or the queue's reason for not taking it. When the
+  queue does not answer, the summary says that it is not known whether the
+  plan was queued.
+- In an action list a `queue_plan` keeps its place: `write_pv` actions before
+  it are sent first, those after it afterwards, and a plan that was not
+  queued holds them back.
+- The viewer checks neither the plan's name nor its arguments: the queue
+  does, and its refusal is what the operator reads.
+
+### What the host provides
+
+The viewer queues plans only where its `config.json` names the route:
+
+```json
+{ "plans": { "path": "plans/queue" } }
+```
+
+Without it the action answers "Plans cannot be queued from here". The route,
+relative to the viewer, takes one request:
+
+```
+POST <path>
+{
+  "plan": "load_mode",
+  "args": { "device": "DEV:4", "mode": "user", "steps": 12 },
+  "origin": { "screen": "sr/overview", "rev": "r7" },
+  "binding": "<the control target's binding>",
+  "confirmed": true
+}
+```
+
+| Field       | Meaning                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| `plan`      | The plan's name.                                                                                 |
+| `args`      | Its arguments by name.                                                                           |
+| `origin`    | The screen the press came from, as sent with every PV write.                                     |
+| `binding`   | The control target the operator saw when the press was accepted (the PV connection's heartbeat). |
+| `confirmed` | Present and `true` after the operator confirmed the dialog; absent when no dialog was asked for. |
+
+- **Any 2xx**: the plan is in the queue. The body may carry
+  `{ "detail": "<what was queued>" }`.
+- **Any other status**: nothing was queued. The body says why, as
+  `{ "detail": "<one sentence>" }` or `{ "detail": { "code", "detail" } }`;
+  the viewer shows the sentence.
+- The host enforces, whatever the viewer checked first: it refuses the
+  request when `binding` is not its current control target, and when its
+  write state does not accept a write from this page, exactly as it refuses
+  a PV write (under a state that asks first, a request without
+  `confirmed: true` is refused).
+- The host validates the plan's name and its arguments, and queues the plan
+  as given in the request: it does not read or change a draft that someone
+  is editing elsewhere.
+- One request queues one plan or nothing. It does not start the queue.
 
 ## Dropping a scope: `clear_staged`
 

@@ -898,6 +898,164 @@ describe('summarize', () => {
   });
 });
 
+describe('gate.queuePlan', () => {
+  const REQUEST = { plan: 'set_mode', args: { mode: 'user', steps: 12 } };
+
+  interface PlanCall {
+    request: unknown;
+    options: unknown;
+  }
+
+  /** A backend with a plan queue that records each call and answers `answer`. */
+  function withQueue(
+    init: Parameters<typeof fakeBackend>[0],
+    answer: { queued: boolean; detail: string } | Error = { queued: true, detail: 'item 7' }
+  ) {
+    const f = fakeBackend(init);
+    const plans: PlanCall[] = [];
+    f.backend.queuePlan = async (request, options) => {
+      plans.push({ request, options });
+      if (answer instanceof Error) throw answer;
+      return answer;
+    };
+    return { ...f, plans };
+  }
+
+  const toasts = (gate: ReturnType<typeof createWriteGate>) =>
+    gate.getSnapshot().toasts.map((t) => [t.outcome, t.text]);
+
+  it('a gate over a backend with no plan queue has none', () => {
+    const gate = createWriteGate(fakeBackend().backend, ORIGIN);
+    expect(gate.queuePlan).toBeUndefined();
+  });
+
+  it('asks first under the rule for writes, then hands the queue the plan, the origin and the binding', async () => {
+    const f = withQueue({ confirm: true, binding: 'va@1' });
+    const gate = createWriteGate(f.backend, ORIGIN);
+    const done = gate.queuePlan!(REQUEST, { dialog: { label: 'User mode' } });
+    await tick();
+    const dialog = gate.getSnapshot().dialog!;
+    expect(dialog.plan).toEqual(REQUEST);
+    expect(dialog.writes).toEqual([]);
+    expect(dialog.say).toEqual({ label: 'User mode' });
+    expect(f.plans).toEqual([]);
+    gate.confirm(dialog.id);
+    expect(await done).toBe('queued');
+    expect(f.plans).toEqual([
+      { request: REQUEST, options: { origin: ORIGIN, binding: 'va@1', confirmed: true } },
+    ]);
+    expect(toasts(gate)).toEqual([['confirmed', 'queued: set_mode']]);
+    expect(f.sent).toEqual([]);
+  });
+
+  it('queues nothing when the dialog is declined', async () => {
+    const f = withQueue({ confirm: true });
+    const gate = createWriteGate(f.backend, ORIGIN);
+    const done = gate.queuePlan!(REQUEST);
+    await tick();
+    gate.decline(gate.getSnapshot().dialog!.id);
+    expect(await done).toBe('declined');
+    expect(f.plans).toEqual([]);
+    expect(toasts(gate)).toEqual([]);
+  });
+
+  it('opens no dialog where writes open none, unless the press asks for it', async () => {
+    const f = withQueue({ confirm: false, binding: 'va@1' });
+    const gate = createWriteGate(f.backend, ORIGIN);
+    expect(await gate.queuePlan!(REQUEST)).toBe('queued');
+    expect(f.plans[0]!.options).toEqual({ origin: ORIGIN, binding: 'va@1' });
+
+    const asked = gate.queuePlan!(REQUEST, { confirm: true });
+    await tick();
+    expect(gate.getSnapshot().dialog!.plan).toEqual(REQUEST);
+    gate.confirm(gate.getSnapshot().dialog!.id);
+    expect(await asked).toBe('queued');
+  });
+
+  it('always asks while the write state is `asked`', async () => {
+    const f = withQueue({ confirm: false });
+    f.state({ state: 'asked', reason: null, cause: null });
+    const gate = createWriteGate(f.backend, ORIGIN);
+    const done = gate.queuePlan!(REQUEST);
+    await tick();
+    expect(gate.getSnapshot().dialog).not.toBeNull();
+    gate.decline(gate.getSnapshot().dialog!.id);
+    expect(await done).toBe('declined');
+  });
+
+  it('is refused while writes are not accepted: nothing queued, no dialog, one toast', async () => {
+    const f = withQueue({ confirm: true });
+    f.state({ state: 'off', reason: null, cause: null });
+    const gate = createWriteGate(f.backend, ORIGIN);
+    expect(await gate.queuePlan!(REQUEST)).toBe('refused');
+    expect(gate.getSnapshot().dialog).toBeNull();
+    expect(f.plans).toEqual([]);
+    expect(gate.getSnapshot().toasts).toHaveLength(1);
+  });
+
+  it('is refused with no heartbeat seen: the target is not known', async () => {
+    const f = withQueue({ confirm: false, seen: false });
+    const gate = createWriteGate(f.backend, ORIGIN);
+    expect(await gate.queuePlan!(REQUEST)).toBe('refused');
+    expect(f.plans).toEqual([]);
+    expect(gate.getSnapshot().toasts).toHaveLength(1);
+  });
+
+  it('queues nothing when the target changes under the open dialog', async () => {
+    const f = withQueue({ confirm: true, binding: 'va@1' });
+    const gate = createWriteGate(f.backend, ORIGIN);
+    const done = gate.queuePlan!(REQUEST);
+    await tick();
+    f.beat({ seen: true, binding: 'machine@1' });
+    expect(await done).toBe('refused');
+    expect(f.plans).toEqual([]);
+    expect(gate.getSnapshot().dialog).toBeNull();
+  });
+
+  it("shows the queue's reason when it does not take the plan", async () => {
+    const f = withQueue({ confirm: false }, { queued: false, detail: 'unknown plan' });
+    const gate = createWriteGate(f.backend, ORIGIN);
+    expect(await gate.queuePlan!(REQUEST)).toBe('refused');
+    expect(toasts(gate)).toEqual([['refused', 'set_mode: not queued; unknown plan']]);
+  });
+
+  it('says that it is not known whether the plan was queued when the queue does not answer', async () => {
+    const f = withQueue({ confirm: false }, new Error('network'));
+    const gate = createWriteGate(f.backend, ORIGIN);
+    expect(await gate.queuePlan!(REQUEST)).toBe('refused');
+    expect(toasts(gate)).toEqual([
+      ['unknown', 'set_mode: the plan queue did not answer; it is not known whether it was queued'],
+    ]);
+  });
+
+  it('is busy from the request to its answer, and waits its turn behind an open dialog', async () => {
+    const f = withQueue({ confirm: true });
+    const gate = createWriteGate(f.backend, ORIGIN);
+    const write = gate.run([w('A', 1)]);
+    const plan = gate.queuePlan!(REQUEST);
+    await tick();
+    expect(gate.isBusy()).toBe(true);
+    expect(gate.getSnapshot().dialog!.plan).toBeNull();
+    gate.decline(gate.getSnapshot().dialog!.id);
+    await write;
+    await tick();
+    expect(gate.getSnapshot().dialog!.plan).toEqual(REQUEST);
+    gate.decline(gate.getSnapshot().dialog!.id);
+    expect(await plan).toBe('declined');
+    expect(gate.isBusy()).toBe(false);
+  });
+
+  it('sends nothing while the input guard is armed', async () => {
+    const guard = createWriteGuard({ nextPaint: (cb) => cb() });
+    const f = withQueue({ confirm: false });
+    const gate = createWriteGate(f.backend, ORIGIN, guard);
+    guard.arm();
+    expect(await gate.queuePlan!(REQUEST)).toBe('declined');
+    expect(f.plans).toEqual([]);
+    expect(toasts(gate)).toEqual([['guarded', GUARD_NOTICE]]);
+  });
+});
+
 describe('gate.said', () => {
   it('shows a notice as done, where write results show, and sends nothing', () => {
     const f = fakeBackend({ confirm: false });

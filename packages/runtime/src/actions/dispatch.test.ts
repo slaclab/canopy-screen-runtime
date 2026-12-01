@@ -813,6 +813,107 @@ describe('save_values and restore_values', () => {
   });
 });
 
+describe('queue_plan', () => {
+  /** A gate with a plan queue that records each request and answers `answer`. */
+  function planGate(calls: string[], answer: 'queued' | 'declined' | 'refused') {
+    const { gate, runs } = fakeGate(calls, [outcome('confirmed'), outcome('confirmed')]);
+    const requests: unknown[] = [];
+    const options: unknown[] = [];
+    gate.queuePlan = async (request, ...rest) => {
+      requests.push(request);
+      options.push(rest.length === 0 ? undefined : rest[0]);
+      calls.push(`plan ${request.plan}`);
+      return answer;
+    };
+    return { gate, runs, requests, options };
+  }
+
+  it('hands the gate the plan and its arguments, macros substituted in every string', async () => {
+    const ctx = makeCtx();
+    const { gate, requests, options } = planGate(ctx.calls, 'queued');
+    await dispatchActions(
+      [
+        {
+          type: 'queue_plan',
+          plan: 'set_${DEV}_mode',
+          args: { mode: 'user', device: '${P}:${DEV}', steps: 12, list: ['$(P)', 3], dry: false },
+        },
+        { type: 'close_display' },
+      ],
+      { ...ctx, gate }
+    );
+    expect(requests).toEqual([
+      {
+        plan: 'set_M1_mode',
+        args: { mode: 'user', device: 'LI21:M1', steps: 12, list: ['LI21', 3], dry: false },
+      },
+    ]);
+    expect(options).toEqual([undefined]);
+    expect(ctx.calls).toEqual(['plan set_M1_mode', 'close']);
+  });
+
+  it('a plan with no arguments is asked with none', async () => {
+    const ctx = makeCtx();
+    const { gate, requests } = planGate(ctx.calls, 'queued');
+    await dispatchActions([{ type: 'queue_plan', plan: 'p' }], { ...ctx, gate });
+    expect(requests).toEqual([{ plan: 'p', args: {} }]);
+  });
+
+  it("carries the node's confirmWrites and its dialog wording, as a click's writes do", async () => {
+    const ctx = makeCtx();
+    const { gate, options } = planGate(ctx.calls, 'queued');
+    await dispatchActions([{ type: 'queue_plan', plan: 'p' }], {
+      ...ctx,
+      gate,
+      confirm: true,
+      dialog: { title: 'Load the user mode?', label: 'User mode' },
+    });
+    expect(options).toEqual([
+      { confirm: true, dialog: { title: 'Load the user mode?', label: 'User mode' } },
+    ]);
+  });
+
+  it('skips the rest of the list when the plan was declined or refused', async () => {
+    for (const answer of ['declined', 'refused'] as const) {
+      const ctx = makeCtx();
+      const { gate } = planGate(ctx.calls, answer);
+      await dispatchActions([{ type: 'queue_plan', plan: 'p' }, { type: 'close_display' }], {
+        ...ctx,
+        gate,
+      });
+      expect(ctx.calls).toEqual(['plan p']);
+    }
+  });
+
+  it('keeps its place between the writes around it', async () => {
+    const ctx = makeCtx();
+    const { gate } = planGate(ctx.calls, 'queued');
+    await dispatchActions(
+      [
+        { type: 'write_pv', pvName: 'ARM', value: 1 },
+        { type: 'queue_plan', plan: 'p' },
+        { type: 'write_pv', pvName: 'NOTE', value: 2 },
+      ],
+      { ...ctx, gate }
+    );
+    expect(ctx.calls).toEqual(['run ARM=1', 'plan p', 'run NOTE=2']);
+  });
+
+  it('says so, and stops the list, with no gate or a gate that has no plan queue', async () => {
+    const without = makeCtx();
+    await dispatchActions([{ type: 'queue_plan', plan: 'p' }, { type: 'close_display' }], without);
+    expect(without.calls).toEqual(['error Plans cannot be queued from here']);
+
+    const ctx = makeCtx();
+    const { gate } = fakeGate(ctx.calls, []);
+    await dispatchActions([{ type: 'queue_plan', plan: 'p' }, { type: 'close_display' }], {
+      ...ctx,
+      gate,
+    });
+    expect(ctx.calls).toEqual(['error Plans cannot be queued from here']);
+  });
+});
+
 describe('apply_staged and clear_staged', () => {
   beforeEach(() => {
     resetActionWarnings();

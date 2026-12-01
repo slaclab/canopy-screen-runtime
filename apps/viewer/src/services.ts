@@ -1,6 +1,7 @@
 // Composition root — the ONLY place concrete PV / formula services appear.
 // Everything below App consumes them through context.
 
+import { createPlanQueue } from './planQueue.js';
 import { createContext, useContext, useSyncExternalStore } from 'react';
 import type { HareConnectionStatus, HareHeartbeatState, PVService } from '@slaclab/canopy-client';
 import {
@@ -235,6 +236,8 @@ export function createServices(
       controlLimits: (pv) => statedLimits(hare.getMeta(pv)),
       writes: () => ({ writes: backend.getSnapshot().writes, seen: writesSeen }),
       onWrites: (listener) => backend.subscribe(listener),
+      // The plan queue exists only where the config names its route.
+      ...(config.plans ? { queuePlan: createPlanQueue(config.plans.path, base.href) } : {}),
     };
     publishPVStatus(hare.status);
     backend.setStatus(hare.status);

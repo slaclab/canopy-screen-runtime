@@ -111,6 +111,19 @@ export interface WriteRunOptions {
   check?: (write: WriteRequest, index: number) => string | null;
 }
 
+/** A plan a press asks the plan queue to take: its name and its arguments by name. */
+export interface PlanRequest {
+  plan: string;
+  args: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * What became of a plan request: `'queued'` the queue took it, `'declined'`
+ * the operator declined the dialog, `'refused'` nothing was queued (the gate
+ * or the queue said why, where the gate shows results).
+ */
+export type PlanResult = 'queued' | 'declined' | 'refused';
+
 /** `'declined'`, or the outcome of each write that was sent, in order. */
 export type WriteRunResult = 'declined' | readonly WriteOutcome[];
 
@@ -140,6 +153,17 @@ export interface WriteGateService {
    * was refused before it reached the gate. Sends nothing.
    */
   refused?(text: string): void;
+  /**
+   * Ask the plan queue to take a plan, as a run of writes is sent: refused
+   * while writes are not accepted, behind the same confirmation dialog rule
+   * (`options.confirm` adds the dialog, `options.dialog` words it), with the
+   * result shown where write results are. Never rejects. A gate without it
+   * has no plan queue.
+   */
+  queuePlan?(
+    request: PlanRequest,
+    options?: Pick<WriteRunOptions, 'confirm' | 'dialog'>
+  ): Promise<PlanResult>;
   /**
    * Show `text` where the gate shows the results of writes, as done: for
    * something a press did that was not a write (a set of values saved).

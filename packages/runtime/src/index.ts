@@ -99,6 +99,8 @@ export type {
 } from './actions/staged.js';
 export { MAX_WAIT_SECONDS, isWaitAction } from './actions/wait.js';
 export type { WaitAction } from './actions/wait.js';
+export { isQueuePlanAction } from './actions/plan.js';
+export type { PlanArgument, QueuePlanAction } from './actions/plan.js';
 export { isValueSetAction } from './actions/valueSets.js';
 export type {
   RestoreValuesAction,
