@@ -146,7 +146,9 @@ function StaticLabelWidget({ layout, props, isSelected }: WidgetRendererProps) {
           // the block vertically centred); lines themselves never wrap.
           whiteSpace: 'pre',
           overflow: 'hidden',
-          textOverflow: 'ellipsis',
+          // A label too long for its box is cut at the box, as EDM cuts it:
+          // an ellipsis would take the place of characters that fit.
+          textOverflow: 'clip',
           maxWidth: '100%',
         }}
       >
