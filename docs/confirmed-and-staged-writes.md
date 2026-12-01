@@ -271,6 +271,32 @@ declined dialog, holds back everything after it.
 A list with no `apply_staged` is unchanged: all its `write_pv` actions are
 one run.
 
+## A pause between writes: `wait`
+
+A press that writes several channels can state a pause between two of them,
+as an operator's script does between its steps:
+
+```json
+[
+  { "type": "write_pv", "pvName": "DEMO:DRIVE:GRANT", "value": 0 },
+  { "type": "wait", "seconds": 0.2 },
+  { "type": "write_pv", "pvName": "DEMO:DRIVE:SET", "value": 25 }
+]
+```
+
+- `seconds` is a number above 0 and at most 60. A list with a `wait` that
+  says anything else is not read at all: the node runs none of its actions,
+  so a press never writes without its pause.
+- The writes are still one run: one dialog when one opens, one summary. The
+  dialog marks the write that waits ("25 (after 0.2 s)").
+- The pause counts from when the write before it resolved. A run that has
+  stopped does not wait and sends nothing more.
+- Waits between the same two writes add up. A `wait` before the first write
+  of a run or after its last, and every `wait` on a screen with no write
+  gate, is waited where it stands in the list.
+- The screen's other multi-write runs wait their turn until the run is done,
+  as behind any run.
+
 ## Dropping a scope: `clear_staged`
 
 ```json

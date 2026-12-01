@@ -898,6 +898,84 @@ describe('summarize', () => {
   });
 });
 
+describe('gate.run — a wait before a write', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const later = (pv: string, value: number, waitBefore: number): WriteRequest => ({
+    pv,
+    value,
+    waitBefore,
+  });
+
+  it('sends the write its seconds after the one before it resolved', async () => {
+    const f = fakeBackend({ confirm: false });
+    const gate = createWriteGate(f.backend, ORIGIN);
+    const done = gate.run([w('A', 0), later('B', 1, 0.2), w('C', 2)]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.sent.map((s) => s.pv)).toEqual(['A']);
+    // The clock starts when A resolves, not when the run starts.
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.sent.map((s) => s.pv)).toEqual(['A']);
+    f.sent[0].resolve(outcome('confirmed'));
+    await vi.advanceTimersByTimeAsync(199);
+    expect(f.sent.map((s) => s.pv)).toEqual(['A']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.sent.map((s) => s.pv)).toEqual(['A', 'B']);
+    f.sent[1].resolve(outcome('confirmed'));
+    // C has no wait: it follows B at once.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.sent.map((s) => s.pv)).toEqual(['A', 'B', 'C']);
+    f.sent[2].resolve(outcome('confirmed'));
+    expect(await done).toHaveLength(3);
+    expect(gate.getSnapshot().toasts.map((t) => t.text)).toEqual(['written']);
+  });
+
+  it('does not wait for a write that is not sent: the run ends when it stops', async () => {
+    const f = fakeBackend({ confirm: false });
+    const gate = createWriteGate(f.backend, ORIGIN);
+    f.st.answers.push(outcome('refused', 'no'));
+    const result = await gate.run([w('A', 0), later('B', 1, 30)]);
+    expect(result).toHaveLength(1);
+    expect(f.sent.map((s) => s.pv)).toEqual(['A']);
+  });
+
+  it('asks the check of a write after its wait, just before it is sent', async () => {
+    const f = fakeBackend({ confirm: false });
+    const gate = createWriteGate(f.backend, ORIGIN);
+    const asked: string[] = [];
+    f.st.answers.push(outcome('confirmed'));
+    const done = gate.run([w('A', 0), later('B', 1, 0.5)], {
+      check: (write) => {
+        asked.push(write.pv);
+        return write.pv === 'B' ? 'no longer on screen' : null;
+      },
+    });
+    await vi.advanceTimersByTimeAsync(499);
+    expect(asked).toEqual(['A']);
+    await vi.advanceTimersByTimeAsync(1);
+    const result = await done;
+    expect(asked).toEqual(['A', 'B']);
+    expect(f.sent.map((s) => s.pv)).toEqual(['A']);
+    expect(result).toHaveLength(2);
+  });
+
+  it('holds the next multi-write run of the screen until the waiting one is done', async () => {
+    const f = fakeBackend({ confirm: false });
+    const gate = createWriteGate(f.backend, ORIGIN);
+    f.st.answers.push(outcome('confirmed'), outcome('confirmed'));
+    const first = gate.run([w('A', 0), later('B', 1, 0.2)]);
+    const second = gate.run([w('X', 0), w('Y', 1)]);
+    await vi.advanceTimersByTimeAsync(199);
+    expect(f.sent.map((s) => s.pv)).toEqual(['A']);
+    f.st.answers.push(outcome('confirmed'), outcome('confirmed'));
+    await vi.advanceTimersByTimeAsync(1);
+    await first;
+    await second;
+    expect(f.sent.map((s) => s.pv)).toEqual(['A', 'B', 'X', 'Y']);
+  });
+});
+
 describe('gate toasts — leaving, holding, stacking', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());

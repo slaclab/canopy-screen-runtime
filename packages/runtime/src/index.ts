@@ -97,3 +97,5 @@ export type {
   RuntimeAction,
   StagingAction,
 } from './actions/staged.js';
+export { MAX_WAIT_SECONDS, isWaitAction } from './actions/wait.js';
+export type { WaitAction } from './actions/wait.js';

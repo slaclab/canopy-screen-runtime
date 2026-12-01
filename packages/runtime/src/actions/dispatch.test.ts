@@ -491,6 +491,145 @@ describe('dispatchActions with a write gate', () => {
   });
 });
 
+describe('wait', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('with no gate, waits its seconds between the writes around it', async () => {
+    const ctx = makeCtx();
+    const done = dispatchActions(
+      [
+        { type: 'write_pv', pvName: 'A', value: 0 },
+        { type: 'wait', seconds: 0.2 },
+        { type: 'write_pv', pvName: 'B', value: 1 },
+      ],
+      ctx
+    );
+    await vi.advanceTimersByTimeAsync(199);
+    expect(ctx.calls).toEqual(['put A=0']);
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+    expect(ctx.calls).toEqual(['put A=0', 'put B=1']);
+  });
+
+  it('with a gate, a wait between machine writes is part of their one run', async () => {
+    const ctx = makeCtx();
+    const { gate, runs } = fakeGate(ctx.calls, [
+      outcome('confirmed'),
+      outcome('confirmed'),
+      outcome('confirmed'),
+    ]);
+    // The gate waits, between sending A and B; the dispatcher does not.
+    await dispatchActions(
+      [
+        { type: 'write_pv', pvName: 'A', value: 0 },
+        { type: 'wait', seconds: 0.2 },
+        { type: 'write_pv', pvName: 'B', value: 1 },
+        { type: 'write_pv', pvName: 'C', value: 2 },
+        { type: 'close_display' },
+      ],
+      { ...ctx, gate }
+    );
+    expect(runs).toEqual([
+      [
+        { pv: 'A', value: 0 },
+        { pv: 'B', value: 1, waitBefore: 0.2 },
+        { pv: 'C', value: 2 },
+      ],
+    ]);
+    expect(ctx.calls).toEqual(['run A=0,B=1,C=2', 'close']);
+  });
+
+  it('adds up the waits between two machine writes', async () => {
+    const ctx = makeCtx();
+    const { gate, runs } = fakeGate(ctx.calls, [outcome('confirmed'), outcome('confirmed')]);
+    await dispatchActions(
+      [
+        { type: 'write_pv', pvName: 'A', value: 0 },
+        { type: 'wait', seconds: 0.1 },
+        { type: 'write_pv', pvName: 'loc://note', value: 1 },
+        { type: 'wait', seconds: 0.2 },
+        { type: 'write_pv', pvName: 'B', value: 1 },
+      ],
+      { ...ctx, gate }
+    );
+    expect(runs).toEqual([
+      [
+        { pv: 'A', value: 0 },
+        { pv: 'B', value: 1, waitBefore: 0.3 },
+      ],
+    ]);
+  });
+
+  it('with a gate, waits before the first machine write and after the last in place', async () => {
+    const ctx = makeCtx();
+    const { gate, runs } = fakeGate(ctx.calls, [outcome('confirmed')]);
+    const done = dispatchActions(
+      [
+        { type: 'wait', seconds: 0.1 },
+        { type: 'write_pv', pvName: 'A', value: 0 },
+        { type: 'wait', seconds: 0.3 },
+        { type: 'close_display' },
+      ],
+      { ...ctx, gate }
+    );
+    await vi.advanceTimersByTimeAsync(99);
+    expect(ctx.calls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ctx.calls).toEqual(['run A=0']);
+    expect(runs).toEqual([[{ pv: 'A', value: 0 }]]);
+    await vi.advanceTimersByTimeAsync(299);
+    expect(ctx.calls).toEqual(['run A=0']);
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+    expect(ctx.calls).toEqual(['run A=0', 'close']);
+  });
+
+  it('does not wait after a decline or a run that stopped: the rest is skipped', async () => {
+    for (const answer of ['declined', [outcome('refused')]] as const) {
+      const ctx = makeCtx();
+      const { gate } = fakeGate(ctx.calls, answer === 'declined' ? answer : [...answer]);
+      await dispatchActions(
+        [
+          { type: 'write_pv', pvName: 'A', value: 0 },
+          { type: 'wait', seconds: 5 },
+          { type: 'close_display' },
+        ],
+        { ...ctx, gate }
+      );
+      expect(ctx.calls).toEqual(['run A=0']);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  });
+
+  it('keeps the waits of each side of an apply_staged in its own run', async () => {
+    const ctx = makeCtx();
+    const { gate, runs } = fakeGate(ctx.calls, [outcome('confirmed'), outcome('confirmed')]);
+    const done = dispatchActions(
+      [
+        { type: 'write_pv', pvName: 'A', value: 0 },
+        { type: 'wait', seconds: 0.1 },
+        { type: 'apply_staged', scope: 'set' },
+        { type: 'wait', seconds: 0.2 },
+        { type: 'write_pv', pvName: 'B', value: 1 },
+        { type: 'wait', seconds: 0.4 },
+        { type: 'write_pv', pvName: 'C', value: 2 },
+      ],
+      { ...ctx, gate }
+    );
+    await vi.advanceTimersByTimeAsync(300);
+    await done;
+    // Neither the wait after A nor the one before B lies between two writes of one run.
+    expect(runs).toEqual([
+      [{ pv: 'A', value: 0 }],
+      [
+        { pv: 'B', value: 1 },
+        { pv: 'C', value: 2, waitBefore: 0.4 },
+      ],
+    ]);
+  });
+});
+
 describe('apply_staged and clear_staged', () => {
   beforeEach(() => {
     resetActionWarnings();

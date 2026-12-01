@@ -966,6 +966,28 @@ describe("the dialog's current values", () => {
     expect(sent).toEqual([]);
   });
 
+  it('says in the table which write waits, and how long', async () => {
+    const { svc } = service({ A: '1', B: '0' });
+    gate = createWriteGate(backend, { screen: 'sr/overview', rev: null });
+    render(
+      <PVServiceProvider service={svc}>
+        <ScreenWriteGateProvider gate={gate}>
+          <span />
+        </ScreenWriteGateProvider>
+      </PVServiceProvider>
+    );
+    void gate.run([
+      { pv: 'A', value: 0 },
+      { pv: 'B', value: 5, waitBefore: 0.2 },
+    ]);
+    await flush();
+    expect(cells().map((row) => [row[0], row[2]])).toEqual([
+      ['A', '0'],
+      ['B', '5 (after 0.2 s)'],
+    ]);
+    await answer('canopy-write-decline');
+  });
+
   it('reads a channel written twice in one run once', async () => {
     const { svc, subscribed } = service({ P: '0' });
     gate = createWriteGate(backend, { screen: 'sr/overview', rev: null });
