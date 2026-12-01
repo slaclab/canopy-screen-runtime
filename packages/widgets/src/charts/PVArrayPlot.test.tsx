@@ -105,6 +105,21 @@ describe('PVArrayPlot', () => {
     expect(option.title).toBeUndefined();
   });
 
+  it('leaves room under the x tick labels for the legend of more than one curve', () => {
+    renderPlot({ curves: [{ name: 'A', y_channels: ['A1'] }] });
+    const single = lastOption();
+    expect(single.legend).toBeUndefined();
+    renderPlot({
+      curves: [
+        { name: 'A', y_channels: ['A1'] },
+        { name: 'B', y_channels: ['B1'] },
+      ],
+    });
+    const many = lastOption();
+    expect(many.legend.bottom).toBe(0);
+    expect(many.grid.bottom).toBe(single.grid.bottom + many.legend.height);
+  });
+
   it('keeps a slot as a gap for a missing, empty or non-string channel entry', () => {
     pvs['C1'] = { connected: true, value: 4 };
     const { container } = renderPlot({

@@ -17,7 +17,7 @@ const _mod = EChartsReactModule as unknown as { default?: unknown };
 const ReactECharts = (_mod.default ?? EChartsReactModule) as ComponentType<EChartsProps>;
 import type { WidgetRendererProps } from '../registry/WidgetRegistry.js';
 import { CurveSubscriber, dashFromLineStyle, type CurveData } from './curveData.js';
-import { PLOT_COLORS, emphasisFor, themedAxisParts } from './plotTheme.js';
+import { PLOT_COLORS, bottomLegend, emphasisFor, themedAxisParts } from './plotTheme.js';
 
 interface CurveConfig {
   y_channel?: string;
@@ -98,6 +98,7 @@ export function WaveformPlot({ layout, props }: WidgetRendererProps) {
     });
 
     const anyX = curves.some((_c, i) => Boolean(liveData[i]?.x?.length));
+    const { legend, gridBottom } = bottomLegend(series.length, 28);
     return {
       backgroundColor: 'transparent',
       animation: false,
@@ -109,7 +110,7 @@ export function WaveformPlot({ layout, props }: WidgetRendererProps) {
             textStyle: { fontSize: 11, color: PLOT_COLORS.title },
           }
         : undefined,
-      grid: { left: 48, right: 16, top: title ? 32 : 16, bottom: 28 },
+      grid: { left: 48, right: 16, top: title ? 32 : 16, bottom: gridBottom },
       tooltip: { trigger: 'axis' as const },
       xAxis: {
         type: (anyX ? 'value' : 'category') as 'value' | 'category',
@@ -123,10 +124,7 @@ export function WaveformPlot({ layout, props }: WidgetRendererProps) {
         ...themedAxisParts(),
         axisLabel: { fontSize: 9, color: PLOT_COLORS.text },
       },
-      legend:
-        series.length > 1
-          ? { bottom: 0, textStyle: { fontSize: 9, color: PLOT_COLORS.text } }
-          : undefined,
+      legend,
       series,
     };
   }, [curves, liveData, rawYAxes, title, rawXLabels, chartFont]);

@@ -41,3 +41,34 @@ export function emphasisFor(color: string | undefined): Record<string, unknown> 
   if (color === undefined || color === '') return undefined;
   return { lineStyle: { color }, itemStyle: { color } };
 }
+
+/** Height in px of the one-row legend a plot draws under its x axis. */
+export const LEGEND_ROW_HEIGHT = 20;
+
+/**
+ * The legend under a plot and the room it needs. More than one curve gets a legend on the
+ * bottom edge, and the grid's bottom margin grows by the legend's height, so the legend
+ * stands below the x tick labels. The legend is one row that pages (`scroll`) when the
+ * names outrun the width: a wrapping legend has no known height and would climb back
+ * over the labels.
+ */
+export function bottomLegend(
+  seriesCount: number,
+  gridBottom: number
+): { legend: Record<string, unknown> | undefined; gridBottom: number } {
+  if (seriesCount <= 1) return { legend: undefined, gridBottom };
+  return {
+    legend: {
+      type: 'scroll',
+      bottom: 0,
+      height: LEGEND_ROW_HEIGHT,
+      padding: [0, 5],
+      itemHeight: 10,
+      pageIconSize: 9,
+      pageIconColor: PLOT_COLORS.text,
+      pageTextStyle: { fontSize: 9, color: PLOT_COLORS.text },
+      textStyle: { fontSize: 9, color: PLOT_COLORS.text },
+    },
+    gridBottom: gridBottom + LEGEND_ROW_HEIGHT,
+  };
+}
