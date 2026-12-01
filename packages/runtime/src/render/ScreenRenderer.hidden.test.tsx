@@ -212,8 +212,11 @@ describe('ScreenRenderer: base-hidden nodes', () => {
     );
     expect(container.querySelector('[data-node-id="E1"]')).toBeNull();
     expect(container.querySelector('[data-node-id="E2"]')).toBeNull();
+    // The embed's label subscribes in an effect after it is in the DOM.
+    await waitFor(() => {
+      expect(subscribe.mock.calls.map(([name]) => name)).toContain('E3:PV');
+    });
     const subscribed = subscribe.mock.calls.map(([name]) => name);
-    expect(subscribed).toContain('E3:PV');
     expect(subscribed).not.toContain('E1:PV');
     expect(subscribed).not.toContain('E2:PV');
   });
