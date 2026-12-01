@@ -80,10 +80,11 @@ import { usePVLinkState } from '../pv/usePVLinkState.js';
 import type { PVLinkState } from '../pv/usePVLinkState.js';
 import { combineLinkStates, drawsCue, nodeLinkChannels, ruleLinkState } from './linkState.js';
 import { HoverLayer, hoverLabel, hoverLabelPlacement, restingOutline } from './hover.js';
+import { reportOf, useFormulaChannelReport, vectorInputsText } from './vectorInputs.js';
 import { mapIRWidget } from './irMap.js';
 import { ScreenPVScope } from './ScreenPVScope.js';
 import { resolveRole, resolveRoles } from '../theme/resolveRoles.js';
-import { withDefaultRoles } from '../theme/defaultRoles.js';
+import { TEXT_ROLE, withDefaultRoles } from '../theme/defaultRoles.js';
 import { SchemeContext } from '../theme/schemeContext.js';
 import { getMode, subscribe as subscribeMode } from '../theme/modeStore.js';
 import { useSchemeStyleSheet } from '../theme/schemeStyleSheet.js';
@@ -543,6 +544,9 @@ function MountedNodeView({
   );
   useRegisterDeviceChannels(ownDevice ?? inherited, linkChannels.channels, pvRoleOf(node.type));
   useRegisterDeviceChannels(ownDevice ?? inherited, deviceRuleChannels, 'rule');
+  // A formula over many channels that feeds the node, through a rule or a
+  // channel: its members summary is the node's hover text.
+  const formulaReport = reportOf(rulesLink, useFormulaChannelReport(linkChannels.channels));
   const effective = applyRuleOutputs(irProps, node.geometry, node.rules, outputs);
   const deviceHover = useDeviceHover(ownDevice, effective.visible);
   // A node carrying a staging action (in its rule-patched props, as its
@@ -593,6 +597,17 @@ function MountedNodeView({
         : nothingStaged
           ? NOTHING_STAGED
           : null;
+  // The hover says what failed, else the members summary. It does not make
+  // the node take the pointer: a shape that takes none shows no hover.
+  const { problem, vectorInputs } = formulaReport;
+  if (problem !== undefined) {
+    attrs['data-formula-problem'] = problem;
+    attrs.title = problem;
+  } else if (vectorInputs !== undefined) {
+    attrs['data-vector-count'] = String(vectorInputs.count);
+    attrs['data-vector-missing'] = String(vectorInputs.missing.length + vectorInputs.more);
+    attrs.title = vectorInputsText(vectorInputs);
+  }
   if (inertReason !== null) {
     attrs['aria-disabled'] = 'true';
     attrs.title = inertReason;
@@ -605,7 +620,10 @@ function MountedNodeView({
   const showHover = clickable && hovered;
   const resting = restingOutline(effective.props);
   if (drawsCue(pvState)) {
-    style.outline = `1px dashed ${resolveRole(CUE_COLOR, flat)}`;
+    // On a no-state fill the cue takes the theme's text colour: the
+    // DISCONNECTED role is the fill itself there.
+    const cue = rulesLink.noStateColor ? TEXT_ROLE : CUE_COLOR;
+    style.outline = `1px dashed ${resolveRole(cue, flat)}`;
     style.outlineOffset = -1;
   } else if (linked && !showHover) {
     Object.assign(style, linkedOutline(flat));

@@ -36,6 +36,41 @@ What the renderer does:
   AND. The renderer stays service-agnostic: provide a `FormulaSubscriber` via
   `FormulaSubscriberContext` — the SDK's Formula Engine service fits through
   `createFormulaEngineSubscriber`.
+- **Formulas over many channels** — a scalar formula may hold a vector token:
+  `{*}` is every binding of the formula, `{g.*}` the bindings whose key starts
+  with `g.` (`max(severity({*}))`, `nanmax(abs({set.*} - {read.*}))`). Its
+  bindings all stay in the spec; inlined into a rule the token is namespaced
+  like the keys (`{worst.*}`). A rule condition may apply `severity({N})` or
+  `connected({N})` to a plain channel, not to a `formula://` reference, and
+  takes no vector token itself: a rule reaches a roll-up through
+  `formula://<name>`. `label({N})` is the enum string of a channel's value,
+  under the same rule. The in-page evaluator (`loc://` formulas, fixture mode)
+  answers such a formula as the server does (the cases in
+  `src/rules/__fixtures__/formula-vector-cases.json` hold both to one
+  behaviour), without the server's pacing: it evaluates on every change. A
+  result carries a summary of the members (`vectorInputs`: how many, which
+  have no value); the node the formula feeds shows it on hover when it takes
+  the pointer. An error names the inputs it failed on: `PVs not available` for
+  inputs with no sample or a lost connection, `PVs without a number` for
+  connected inputs whose sample is no number (NaN, text, an array, empty). `nanmax`, `nanmin`, `nanmean` and `nansum` leave out members without a
+  number, but with no member left they do not answer: the formula fails with
+  `input_missing`, also inside a comparison or a conditional (`count` still
+  answers, with the number of members). A roll-up light is still best written with `severity()` and
+  `connected()`, which count a missing member as INVALID. A node never shows a better
+  state than its formula stands behind: before the first result it draws its authored props; after any
+  error, or with no answer within `formulaStartTimeoutMs()` (3 s), a rule
+  gives no output, the node draws the disconnected cue, and the hover says
+  what failed. A colour such a rule drives (a property named `...Color`,
+  `color` or `background`) is then drawn in the viewer's own no-state colour,
+  the token of the disconnected look (`--pydm-alarm-disconnected`, the
+  scheme's `DISCONNECTED` role), whatever the screen authored: the authored
+  colour shows only while the node waits for its first result. A colour
+  drawn on top of another (the property `color`, or one with `foreground`,
+  `text` or `font` in its name) takes the theme's `Text` role instead, so that
+  text on a no-state background stays readable. On a no-state fill the cue is
+  drawn in the `Text` role too, so that it stands out. A result
+  whose value is null gives no output either, and a colour its rule drives is
+  the no-state colour too.
 - **Formula channels** — a widget channel prop bound to `formula://<name>` (a
   converted EDM `CALC\` / PyDM `calc://` channel) reads the rendering
   screen's `formulas[]` entry, its bindings macro-resolved with that screen's
