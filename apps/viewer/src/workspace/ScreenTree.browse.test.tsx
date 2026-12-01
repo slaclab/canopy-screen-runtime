@@ -40,6 +40,7 @@ import { EMPTY_STATE } from './useCollections.js';
 import type { CollectionsApi, EditResult, DeleteResult } from './useCollections.js';
 import { ToastContext } from './useToasts.js';
 import type { ToastSpec, ToastStore } from './useToasts.js';
+import { childItems, topItems } from '../test/treeDom.js';
 
 vi.hoisted(() => {
   let usable = false;
@@ -193,7 +194,7 @@ function tree(props: Partial<ScreenTreeProps> = {}) {
 
 function topLabels(): string[] {
   return Array.from(
-    document.querySelectorAll('[role="tree"] > [role="treeitem"]'),
+    topItems(),
     (item) => item.querySelector(':scope > .nav-tree__row .nav-tree__label')?.textContent ?? ''
   );
 }
@@ -236,16 +237,13 @@ describe('Browse tree branches', () => {
       'Tools',
       'All screens',
     ]);
-    for (const item of document.querySelectorAll<HTMLElement>(
-      '[role="tree"] > [role="treeitem"]'
-    )) {
+    for (const item of topItems()) {
       expect(rowOf(item).classList.contains('canopy-section-heading')).toBe(true);
       expect(item.getAttribute('aria-level')).toBe('1');
     }
     // Members in array order.
-    const members = Array.from(
-      branch('Operations').querySelectorAll(':scope > [role="group"] > [role="treeitem"]'),
-      (item) => item.getAttribute('data-member-key')
+    const members = Array.from(childItems(branch('Operations')), (item) =>
+      item.getAttribute('data-member-key')
     );
     expect(members).toEqual([BTS, NAMED_TRACE, PART].map(memberKey));
   });

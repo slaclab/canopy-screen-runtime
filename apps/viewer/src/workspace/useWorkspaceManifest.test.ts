@@ -3,7 +3,7 @@
 
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Manifest } from '../api.js';
+import type { Manifest, ScreenListing } from '../api.js';
 import { useWorkspaceManifest } from './useWorkspaceManifest.js';
 
 const BASE = 'http://h/drafts';
@@ -69,7 +69,7 @@ describe('useWorkspaceManifest', () => {
     body = screens('r2');
     etag = '"m2"';
     const serialised = vi.spyOn(JSON, 'stringify');
-    let fresh: Manifest | null = null;
+    let fresh: ScreenListing | null = null;
     await act(async () => {
       fresh = await hook.result.current.refetch();
     });
@@ -99,7 +99,7 @@ describe('useWorkspaceManifest', () => {
     const hook = await mount();
     const first = hook.result.current.manifest;
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
-    let fresh: Manifest | null = first;
+    let fresh: ScreenListing | null = first;
     await act(async () => {
       fresh = await hook.result.current.refetch();
     });

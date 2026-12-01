@@ -143,16 +143,15 @@ test.describe('workspace tree', () => {
     // Categories sorted, each nested folder under its category; the drafts
     // category has no node, its folders sit at All screens' top level beside them.
     const top = await tree(page)
-      .locator('li.screen-tree__screens > [role="group"] > li.screen-tree__folder')
+      .locator('li.screen-tree__screens ~ li.screen-tree__folder[aria-level="2"]')
       .evaluateAll((els) =>
         els.map((el) => el.querySelector(':scope > .nav-tree__row .nav-tree__label')?.textContent)
       );
     expect(top).toEqual(TOP_FOLDERS);
     await expect(tree(page).getByRole('treeitem', { name: 'drafts', exact: true })).toHaveCount(0);
     await expect(folders.filter({ hasText: /^line-a$/ })).toHaveCount(1);
-    const lines = tree(page).locator('li.screen-tree__folder', { hasText: 'Alpha A' }).first();
-    await expect(lines.getByText('Alpha B', { exact: true })).toBeVisible();
-    await expect(lines.getByText('Beta C', { exact: true })).toBeVisible();
+    await expect(tree(page).getByText('Alpha B', { exact: true })).toBeVisible();
+    await expect(tree(page).getByText('Beta C', { exact: true })).toBeVisible();
     await expect(leaf(page, 'lines/line-a/a')).toBeVisible();
     await expect(leaf(page, 'lines/line-b/c')).toBeVisible();
     await expect(leaf(page, 'ops/ops-panel')).toBeVisible();
@@ -694,7 +693,7 @@ test.describe('workspace data browser default', () => {
 
     // The top-level branches (no collections served): Tools, then All screens.
     const branches = tree(page).locator(
-      '[role="tree"] > [role="treeitem"] > .nav-tree__row .nav-tree__label'
+      '[role="tree"] > [role="treeitem"][aria-level="1"] > .nav-tree__row .nav-tree__label'
     );
     await expect(branches).toHaveText(['Tools', 'All screens']);
     await expect(leaf(page, '@trace')).toContainText('Data Browser (Trace)');

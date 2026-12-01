@@ -14,7 +14,7 @@
 // one navigation holds at most MAX_NAVIGATION_ENTRIES entries. Any other shape
 // makes the whole value invalid: the tree then shows the folders alone.
 
-import type { ManifestScreen } from '../api.js';
+import type { ListedScreen } from '../api.js';
 
 /** The deepest nesting of groups (a top-level entry is at depth 1). */
 export const MAX_NAVIGATION_DEPTH = 8;
@@ -101,7 +101,7 @@ export interface ResolvedEntry {
   path: string;
   label: string;
   /** The manifest entry it opens; absent on a group without a screen. */
-  screen?: ManifestScreen;
+  screen?: ListedScreen;
   /** Present on a group (possibly empty when the group opens a screen). */
   children?: ResolvedEntry[];
 }
@@ -119,11 +119,11 @@ export interface ResolvedNavigation {
  */
 export function resolveNavigation(
   entries: readonly NavigationEntry[],
-  screens: readonly ManifestScreen[]
+  screens: readonly ListedScreen[]
 ): ResolvedNavigation {
   const byRef = new Map(screens.map((s) => [`${s.category}/${s.id}`, s]));
   const missing = new Set<string>();
-  const find = (ref: string | undefined): ManifestScreen | undefined => {
+  const find = (ref: string | undefined): ListedScreen | undefined => {
     if (ref === undefined) return undefined;
     const found = byRef.get(ref);
     if (found === undefined) missing.add(ref);

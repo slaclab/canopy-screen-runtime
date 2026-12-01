@@ -40,8 +40,13 @@
 //   push         pushChannel.ts: what the workspace stream announces and
 //                pushes; while it does, the manifest and collections polls
 //                below stand down.
-//   manifest     useWorkspaceManifest.ts: one conditional poll for the page;
-//                every mounted screen reads it through SharedManifestContext.
+//   manifest     useWorkspaceManifest.ts: the page's polls. The listing (which
+//                screens there are, their titles, the navigation) draws the
+//                tree and names the tabs; from a server with the manifest's
+//                tree view it is that small view. The whole manifest (where
+//                each document is, at which revision) is then fetched only
+//                while a screen tab is open; every mounted screen reads it
+//                through SharedManifestContext.
 //   URL          workspaceUrl.ts: the active tab, written with `replace`
 //                only. A URL naming a tool instance that cannot open warns
 //                once and is replaced by the active tab's URL; so is any
@@ -91,7 +96,8 @@ import { useHref, useLocation, useNavigate } from 'react-router-dom';
 import type { DockviewApi } from 'dockview-core';
 import { ActionHostContext } from '@slaclab/canopy-screen-runtime';
 import type { CorrelationHost } from '@slaclab/canopy-screen-runtime';
-import type { Manifest, ManifestScreen } from '../api.js';
+import { listedDocumentPath } from '../api.js';
+import type { ListedScreen, ScreenListing } from '../api.js';
 import { useViewerActionHost } from '../actionHost.js';
 import type { WorkspaceTabs } from '../actionHost.js';
 import type { ViewerConfig } from '../config.js';
@@ -106,7 +112,7 @@ import { ScreenVerbRegistry, useScreenVerbs } from '../screenActions/useScreenAc
 import { getShowSubScreens, setShowSubScreens, useShowSubScreens } from '../screenList.js';
 import { useBackendBadge } from '../services.js';
 import { createPushChannel } from '../pushChannel.js';
-import { prefetchScreenDocument } from '../screenDocuments.js';
+import { PREFETCH_TTL_MS, prefetchScreenDocument } from '../screenDocuments.js';
 import { SharedManifestContext } from '../useManifestPoll.js';
 import type { SharedManifest } from '../useManifestPoll.js';
 import { ZoomStore, useKeyedZoom, useZoom } from '../ZoomContext.js';
@@ -304,7 +310,10 @@ export function dockAnnouncement(
   return undefined;
 }
 
-function findEntry(manifest: Manifest | null, key: string): ManifestScreen | undefined {
+function findEntry<S extends ListedScreen>(
+  manifest: { screens: readonly S[] } | null,
+  key: string
+): S | undefined {
   const parsed = parseTabKey(key);
   if (!manifest || !parsed || parsed.kind !== 'screen') return undefined;
   return manifest.screens.find((s) => s.category === parsed.category && s.id === parsed.id);
@@ -322,7 +331,7 @@ function toolTitle(state: TabsState, views: readonly SavedView[], key: string): 
 }
 
 function tabTitle(
-  manifest: Manifest | null,
+  manifest: ScreenListing | null,
   key: string,
   state: TabsState,
   views: readonly SavedView[]
@@ -606,27 +615,68 @@ export function WorkspacePage({ screensBaseUrl, config }: WorkspacePageProps) {
   // What the workspace stream pushes (pushChannel.ts): told by the sync below,
   // read by the manifest and collections loops, which then stop polling.
   const push = useMemo(() => createPushChannel(), []);
-  const manifestPush = useMemo(() => push.source('manifest'), [push]);
   const collectionsPush = useMemo(() => push.source('collections'), [push]);
-  const { manifest, refetch: refetchManifest } = useWorkspaceManifest(screensBaseUrl, manifestPush);
+  // `manifest` is the listing: every reader below needs only which screens
+  // there are and their titles. Where a screen's document is, and at which
+  // revision, is in the whole manifest, wanted while a screen tab is open.
+  const screenOpen = useMemo(
+    () => state.keys.some((key) => parseTabKey(key)?.kind === 'screen'),
+    [state.keys]
+  );
+  // A pressed row wants it too, for as long as a started fetch is kept: the
+  // click that follows opens the tab, which then wants it for itself.
+  const [intentWanted, setIntentWanted] = useState(false);
+  const {
+    listing: manifest,
+    manifest: wholeManifest,
+    refetch: refetchManifest,
+  } = useWorkspaceManifest(screensBaseUrl, {
+    channel: push,
+    wholeWanted: screenOpen || intentWanted,
+  });
   // A tree row was pressed: its screen's document is asked for now, and the
   // ScreenPage the click mounts takes that request (screenDocuments.ts). A
-  // screen already open is not fetched again for it.
-  const intent = useRef({ manifest, keys: state.keys });
+  // screen already open is not fetched again for it. With no screen open
+  // there may be no whole manifest to name the document: the document is
+  // then asked for at the path its listing entry implies, and the whole
+  // manifest in the same moment, so the page the click mounts waits for
+  // neither longer than for the slower of the two.
+  const intent = useRef({ listing: manifest, manifest: wholeManifest, keys: state.keys });
   useLayoutEffect(() => {
-    intent.current = { manifest, keys: state.keys };
+    intent.current = { listing: manifest, manifest: wholeManifest, keys: state.keys };
   });
+  /** Lets the whole manifest go again when the press opened nothing. */
+  const intentTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onScreenIntent = useCallback(
     (key: string) => {
-      if (intent.current.keys.includes(key)) return;
-      const entry = findEntry(intent.current.manifest, key);
-      if (entry?.kind === 'ir') prefetchScreenDocument(screensBaseUrl, entry.path, entry.rev);
+      const { listing, manifest: whole, keys } = intent.current;
+      if (keys.includes(key)) return;
+      const entry = findEntry(whole, key);
+      if (entry !== undefined) {
+        if (entry.kind === 'ir') prefetchScreenDocument(screensBaseUrl, entry.path, entry.rev);
+        return;
+      }
+      const listed = findEntry(listing, key);
+      if (listed?.kind !== 'ir') return;
+      prefetchScreenDocument(screensBaseUrl, listedDocumentPath(listed));
+      if (intentTimer.current !== null) clearTimeout(intentTimer.current);
+      intentTimer.current = setTimeout(() => {
+        intentTimer.current = null;
+        setIntentWanted(false);
+      }, PREFETCH_TTL_MS);
+      setIntentWanted(true);
     },
     [screensBaseUrl]
   );
+  useEffect(
+    () => () => {
+      if (intentTimer.current !== null) clearTimeout(intentTimer.current);
+    },
+    []
+  );
   const sharedManifest = useMemo<SharedManifest>(
-    () => ({ base: screensBaseUrl, manifest }),
-    [screensBaseUrl, manifest]
+    () => ({ base: screensBaseUrl, manifest: wholeManifest }),
+    [screensBaseUrl, wholeManifest]
   );
 
   // The home screen on a first open (homeOnFirstOpen): a never-stored base

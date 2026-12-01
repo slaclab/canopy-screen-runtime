@@ -4,12 +4,13 @@
 // the tree as it is without one.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ManifestScreen } from '../api.js';
 import { memberKey } from './collections.js';
 import { ScreenTree, collapsedStorageKey } from './ScreenTree.js';
 import type { BrowseCollections } from './ScreenTree.js';
 import { EMPTY_STATE } from './useCollections.js';
+import { childItems, descendantItems } from '../test/treeDom.js';
 
 // Same in-memory localStorage shim as ScreenTree.test.tsx.
 vi.hoisted(() => {
@@ -128,9 +129,9 @@ describe('ScreenTree with a library navigation', () => {
     const all = item('All screens');
     expect(all.getAttribute('aria-expanded')).toBe('true');
     expect(
-      Array.from(all.querySelectorAll('[role="treeitem"] > .nav-tree__row .nav-tree__label'))
-        .map((label) => label.textContent)
-        .slice(1)
+      descendantItems(all).map(
+        (row) => row.querySelector(':scope > .nav-tree__row .nav-tree__label')?.textContent
+      )
     ).toEqual([
       'plant',
       'old',
@@ -246,8 +247,8 @@ describe('ScreenTree with a library navigation', () => {
       { label: 'B', children: [{ screen: 'plant/pumps/p1' }] },
     ];
     render(<ScreenTree screens={SCREENS} navigation={navigation} onOpen={() => {}} />);
-    expect(within(item('A')).getByText('Pump One')).toBeTruthy();
-    expect(within(item('B')).getByText('Pump One')).toBeTruthy();
+    expect(childItems(item('A')).map((row) => row.textContent)).toEqual(['Pump One']);
+    expect(childItems(item('B')).map((row) => row.textContent)).toEqual(['Pump One']);
   });
 });
 

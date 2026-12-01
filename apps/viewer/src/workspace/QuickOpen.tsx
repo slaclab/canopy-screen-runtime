@@ -44,7 +44,7 @@
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import type { ManifestScreen } from '../api.js';
+import type { ListedScreen } from '../api.js';
 import { EmbedThemeContext } from '../pages/EmbedPage.js';
 import {
   formatShortcut,
@@ -85,11 +85,11 @@ export type QuickOpenEntry = {
   | { kind: 'member'; member: ToolMember; collection: Collection }
   | { kind: 'tool'; tool: string }
   | { kind: 'view'; view: SavedView }
-  | { kind: 'screen'; screen: ManifestScreen }
+  | { kind: 'screen'; screen: ListedScreen }
 );
 
 export interface QuickOpenSources {
-  screens: readonly ManifestScreen[] | null;
+  screens: readonly ListedScreen[] | null;
   /** The tools served here (configuredTools), in registry order. */
   tools: readonly string[];
   views?: readonly SavedView[];
@@ -227,7 +227,7 @@ function isEditable(target: EventTarget | null): boolean {
 // --- the component -----------------------------------------------------------
 
 export interface QuickOpenProps {
-  screens: readonly ManifestScreen[] | null;
+  screens: readonly ListedScreen[] | null;
   tools: readonly string[];
   views?: readonly SavedView[];
   /** The collections hook; with `enabled` false its entries are absent. */

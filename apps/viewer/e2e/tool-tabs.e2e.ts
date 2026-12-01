@@ -26,6 +26,11 @@ const tree = (page: Page) => page.getByRole('navigation', { name: 'Screens' });
 const toolFrame = (page: Page, key: string) => page.locator(`iframe[data-tab-key="${key}"]`);
 const viewItem = (page: Page, name: string) =>
   tree(page).getByRole('treeitem', { name, exact: true });
+/** The saved view `name` listed under the tool `key` (the tree is a flat list of rows). */
+const viewUnder = (page: Page, key: string, name: string) =>
+  tree(page)
+    .locator(`[data-screen-key="${key}"] ~ [role="treeitem"][aria-level="3"]`)
+    .filter({ has: page.getByText(name, { exact: true }) });
 
 async function contentFrame(page: Page, key: string): Promise<Frame> {
   const handle = await toolFrame(page, key).elementHandle();
@@ -125,8 +130,7 @@ test('a Trace view saved without a kind opens in the data browser', async ({ pag
     [PREFIX, name] as const
   );
   await page.reload();
-  const browser = tree(page).locator('[data-screen-key="@trace"]');
-  await expect(browser.getByRole('treeitem', { name, exact: true })).toBeVisible();
+  await expect(viewUnder(page, '@trace', name)).toBeVisible();
   await viewItem(page, name).locator(':scope > .nav-tree__row').click();
   await expect(page).toHaveURL(new RegExp(`${PREFIX}embed/@trace(/\\d+)?$`));
   const key = new URL(page.url()).pathname.slice(`${PREFIX}embed/`.length);
@@ -154,8 +158,7 @@ test('a saved correlation view reopens in a correlation tab', async ({ page }, i
   await page.getByLabel('Name').fill(name);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(tileBar(page, key).getByTestId('save-view-status')).toContainText(name);
-  const corr = tree(page).locator('[data-screen-key="@correlation"]');
-  await expect(corr.getByRole('treeitem', { name, exact: true })).toBeVisible();
+  await expect(viewUnder(page, '@correlation', name)).toBeVisible();
 
   // Close the tab, then reopen the view from the tree.
   await page
@@ -202,8 +205,7 @@ test('a saved waveform view survives a reload and reopens', async ({ page }, inf
   await expect(tileBar(page, key).getByTestId('save-view-status')).toContainText(name);
 
   await page.reload();
-  const wave = tree(page).locator('[data-screen-key="@waveform"]');
-  await expect(wave.getByRole('treeitem', { name, exact: true })).toBeVisible();
+  await expect(viewUnder(page, '@waveform', name)).toBeVisible();
   expect((await srcOf(page, key)).searchParams.getAll('pv')).toEqual([`PROBE:wave-${tag}`]);
 
   // Close the tab, then reopen the view from the tree.

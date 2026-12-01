@@ -207,7 +207,7 @@ test.describe('collections on a live canopy_mcp', () => {
 
     await page.reload();
     await expect(
-      branch(page, 'pinned').locator(`li[data-member-key="screen:${PIN_KEY}"]`)
+      page.locator(`li[data-group="pinned"][data-member-key="screen:${PIN_KEY}"]`)
     ).toBeVisible();
   });
 

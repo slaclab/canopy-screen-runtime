@@ -20,6 +20,7 @@ import type { Member } from './collections.js';
 import {
   ALL_SCREENS_LABEL,
   BRANCH_RECENT,
+  BRANCH_TOOLS,
   RECENT_EXPANDED_MARKER,
   RECENT_LABEL,
   SCREENS_LABEL,
@@ -33,6 +34,7 @@ import type { Collection } from './useCollections.js';
 import { EMPTY_STATE } from './useCollections.js';
 import { SidebarQueryContext } from './WorkspaceSidebar.js';
 import { HOST_SHELL_CAPABILITIES, HostCapabilitiesContext } from './host/hostCapabilities.js';
+import { topItems } from '../test/treeDom.js';
 
 vi.hoisted(() => {
   let usable = false;
@@ -135,7 +137,7 @@ function standalone(props: Partial<ScreenTreeProps> = {}) {
 
 function topLabels(): string[] {
   return Array.from(
-    document.querySelectorAll('[role="tree"] > [role="treeitem"]'),
+    topItems(),
     (item) => item.querySelector(':scope > .nav-tree__row .nav-tree__label')?.textContent ?? ''
   );
 }
@@ -229,6 +231,18 @@ describe('compact sections', () => {
     view.update({ collections: api({ shown: [OPS], recent: [BTS] }) });
     expect(topLabels()).toEqual(['Operations', 'Tools', SCREENS_LABEL, RECENT_LABEL]);
     expect(hint()).toBeNull();
+  });
+
+  it('a section header with no menu of its own folds from its menu', () => {
+    compact();
+    const tools = () => branchItem(BRANCH_TOOLS);
+    expect(tools().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.contextMenu(rowOf(tools()));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Collapse' }));
+    expect(tools().getAttribute('aria-expanded')).toBe('false');
+    fireEvent.contextMenu(rowOf(tools()));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Expand' }));
+    expect(tools().getAttribute('aria-expanded')).toBe('true');
   });
 
   it('Clear recent sits on the RECENT header menu and an emptied RECENT leaves', () => {

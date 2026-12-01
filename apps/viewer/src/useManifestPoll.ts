@@ -17,6 +17,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Manifest, ManifestScreen } from './api.js';
 import { directoryOf, pollManifest } from './api.js';
+import { readManifestShared } from './screenDocuments.js';
 import { watchPanel } from './panelVisibility.js';
 import { PUSH_SAFETY_POLL_MS, sameEtag } from './pushChannel.js';
 import type { PushSource } from './pushChannel.js';
@@ -103,6 +104,28 @@ export function useManifestPoll(
   return generation;
 }
 
+/** One conditional poll's answer: the value with its validator, or unchanged. */
+export type Polled<T> = { changed: true; value: T; etag: string | null } | { changed: false };
+
+/** What a poll loop polls with: `etag` is the validator of the value last seen, null for none. */
+export type Poller<T> = (baseUrl: string, etag: string | null) => Promise<Polled<T>>;
+
+/**
+ * The manifest's poller. An unconditional poll shares the request of anyone
+ * else reading the manifest in that moment (screenDocuments.ts), so a loop
+ * that starts while a screen is opening does not fetch it a second time.
+ */
+export const pollWholeManifest: Poller<Manifest> = async (baseUrl, etag) => {
+  if (etag === null) {
+    const read = await readManifestShared(baseUrl, { fresh: true, join: true });
+    return { changed: true, value: read.manifest, etag: read.etag };
+  }
+  const result = await pollManifest(baseUrl, etag);
+  return result.changed
+    ? { changed: true, value: result.manifest, etag: result.etag }
+    : { changed: false };
+};
+
 export interface ConditionalManifestPollOptions {
   /** False stops the loop (default true). */
   enabled?: boolean;
@@ -115,7 +138,7 @@ export interface ConditionalManifestPollOptions {
 }
 
 /**
- * The one manifest poll loop: `pollManifest` every MANIFEST_POLL_MS while the
+ * The one manifest poll loop: `poll` every MANIFEST_POLL_MS while the
  * page is on screen (panelVisibility.ts) and at once when it comes back, conditionally on
  * the ETag it last saw, so an unchanged manifest is a bodiless 304 and
  * `onManifest` runs only for a changed one. A failed poll keeps the last
@@ -123,24 +146,29 @@ export interface ConditionalManifestPollOptions {
  * validator lives in the loop: a new base, `scope` or `enabled` starts over
  * with an unconditional fetch. `onManifest` gets the manifest with its ETag
  * (null from a server that sends none) and is read when a poll lands, so a
- * new callback never restarts the loop.
+ * new callback never restarts the loop. `poll` says what is polled (the whole
+ * manifest, or its tree view); a new one starts the loop over.
  *
  * While `push` is active the server says when the manifest changed, so the
  * interval and the focus fetch stand down: the loop polls when an event names
  * an ETag other than the one held (and the one the last event named), once
  * when a pushing stream opens, and every PUSH_SAFETY_POLL_MS as a safety net.
+ * An event names the whole manifest's ETag. A loop that polls something else
+ * never holds that ETag, so for it every newly named ETag means "ask again":
+ * its own conditional request then says whether its value changed.
  * An event that arrives during a poll is followed by one more poll; one that
  * arrives off screen waits for the page's return, which polls anyway. When
  * pushing ends (the stream closed) the interval resumes on its next tick.
  */
-export function useConditionalManifestPoll(
+export function useConditionalPoll<T>(
   screensBaseUrl: string,
-  onManifest: (manifest: Manifest, etag: string | null) => void,
+  poll: Poller<T>,
+  onValue: (value: T, etag: string | null) => void,
   { enabled = true, eager = false, scope, push }: ConditionalManifestPollOptions = {}
 ): void {
-  const deliver = useRef(onManifest);
+  const deliver = useRef(onValue);
   useLayoutEffect(() => {
-    deliver.current = onManifest;
+    deliver.current = onValue;
   });
   useEffect(() => {
     if (!enabled) return;
@@ -152,38 +180,38 @@ export function useConditionalManifestPoll(
     /** The ETag the last handled event named. */
     let announced: string | null = null;
     let polledAt = -Infinity;
-    const poll = async (): Promise<void> => {
+    const run = async (): Promise<void> => {
       if (inFlight) return;
       inFlight = true;
       polledAt = Date.now();
       try {
-        const result = await pollManifest(screensBaseUrl, etag);
+        const result = await poll(screensBaseUrl, etag);
         if (cancelled || !result.changed) return;
         etag = result.etag;
-        deliver.current(result.manifest, result.etag);
+        deliver.current(result.value, result.etag);
       } catch {
         // Missing manifest or network error: keep the last one, retry later.
       } finally {
         inFlight = false;
         if (again && !cancelled) {
           again = false;
-          void poll();
+          void run();
         }
       }
     };
     const pushed = () => push?.active() ?? false;
     const safetyDue = () => Date.now() - polledAt >= PUSH_SAFETY_POLL_MS;
     const onFocus = () => {
-      if (!pushed() || safetyDue()) void poll();
+      if (!pushed() || safetyDue()) void run();
     };
     if (eager) {
-      void poll();
+      void run();
       window.addEventListener('focus', onFocus);
     }
     // Back on screen (the tab, or the frame the host had hidden): poll at once.
-    const panel = watchPanel(() => void poll());
+    const panel = watchPanel(() => void run());
     const timer = setInterval(() => {
-      if (panel.check() && (!pushed() || safetyDue())) void poll();
+      if (panel.check() && (!pushed() || safetyDue())) void run();
     }, MANIFEST_POLL_MS);
     const offPush = push?.subscribe((next) => {
       if (next !== null) {
@@ -192,7 +220,7 @@ export function useConditionalManifestPoll(
       }
       if (!panel.check()) return;
       if (inFlight) again = true;
-      else void poll();
+      else void run();
     });
     return () => {
       cancelled = true;
@@ -201,5 +229,14 @@ export function useConditionalManifestPoll(
       offPush?.();
       clearInterval(timer);
     };
-  }, [screensBaseUrl, enabled, eager, scope, push]);
+  }, [screensBaseUrl, poll, enabled, eager, scope, push]);
+}
+
+/** `useConditionalPoll` of the whole manifest. */
+export function useConditionalManifestPoll(
+  screensBaseUrl: string,
+  onManifest: (manifest: Manifest, etag: string | null) => void,
+  options: ConditionalManifestPollOptions = {}
+): void {
+  useConditionalPoll(screensBaseUrl, pollWholeManifest, onManifest, options);
 }

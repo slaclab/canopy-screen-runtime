@@ -28,6 +28,7 @@ import { EMPTY_STATE } from './useCollections.js';
 import type { Collection } from './useCollections.js';
 import { openQuickOpen } from './QuickOpen.js';
 import { personalRows, rowSummary } from './SaveCollection.js';
+import { childItems, descendantItems, topItems } from '../test/treeDom.js';
 
 vi.mock('./QuickOpen.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./QuickOpen.js')>()),
@@ -129,9 +130,9 @@ describe('ScreenTree structure', () => {
     expect(order.indexOf('Alpha BTS')).toBeLessThan(order.indexOf('Zeta BTS'));
     // bts/a nests under the bts folder, which nests under its category.
     const bts = treeItem('bts');
-    expect(bts.contains(treeItem('Alpha BTS'))).toBe(true);
-    expect(treeItem('transfer').contains(bts)).toBe(true);
-    expect(treeItem('examples').contains(treeItem('Vacuum System'))).toBe(true);
+    expect(childItems(bts)).toContain(treeItem('Alpha BTS'));
+    expect(childItems(treeItem('transfer'))).toContain(bts);
+    expect(childItems(treeItem('examples'))).toContain(treeItem('Vacuum System'));
   });
 
   it('drops @-categories with one warning, even across re-renders', () => {
@@ -238,12 +239,12 @@ describe('ScreenTree drafts', () => {
     render(<ScreenTree screens={DRAFTS} onOpen={() => {}} />);
     expect(screen.queryByText('drafts')).toBeNull();
     const top = Array.from(
-      document.querySelectorAll('[role="tree"] > [role="treeitem"]'),
+      topItems(),
       (item) => item.querySelector(':scope > .nav-tree__row .nav-tree__label')?.textContent
     );
     expect(top).toEqual(['All screens']);
     const under = Array.from(
-      branch('All screens')!.querySelectorAll(':scope > [role="group"] > [role="treeitem"]'),
+      childItems(branch('All screens')),
       (item) => item.querySelector(':scope > .nav-tree__row .nav-tree__label')?.textContent
     );
     expect(under).toEqual(['bts', 'examples', 'gtb', 'Loose Draft']);
@@ -422,9 +423,9 @@ describe('ScreenTree Tools section', () => {
     const follows = (a: Node, b: Node) =>
       (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
     expect(follows(tools, entry)).toBe(true);
-    expect(tools.contains(entry)).toBe(true);
+    expect(childItems(tools)).toContain(entry);
     expect(follows(entry, screens)).toBe(true);
-    expect(screens.contains(screen.getByText('bts'))).toBe(true);
+    expect(descendantItems(screens)).toContain(treeItem('bts'));
   });
 
   it('opens the data browser on click; "New Data Browser tab" and + open a blank one', () => {
@@ -545,17 +546,15 @@ describe('ScreenTree saved views', () => {
       />
     );
     const browser = document.querySelector<HTMLElement>('[data-screen-key="@trace"]')!;
-    const inBrowser = [...browser.querySelectorAll('[data-view-id]')].map((e) =>
-      e.getAttribute('data-view-id')
-    );
+    const inBrowser = childItems(browser).map((e) => e.getAttribute('data-view-id'));
     expect(inBrowser).toEqual(['gun-vacuum', 'rf-overnight']);
     const other = screen.getByRole('treeitem', { name: 'Other views' });
-    const corr = other.querySelector<HTMLElement>('[data-view-id="correlation_gun-vacuum"]')!;
+    const under = (id: string) =>
+      childItems(other).find((e) => e.getAttribute('data-view-id') === id)!;
+    const corr = under('correlation_gun-vacuum');
     expect(corr.getAttribute('aria-disabled')).toBe('true');
     expect(corr.getAttribute('title')).toBe('Correlation is not available here');
-    expect(other.querySelector('[data-view-id="future_x"]')!.getAttribute('title')).toBe(
-      'future-tool is not available here'
-    );
+    expect(under('future_x').getAttribute('title')).toBe('future-tool is not available here');
     fireEvent.click(corr.querySelector('.nav-tree__row')!);
     expect(onOpenView).not.toHaveBeenCalled();
     fireEvent.contextMenu(corr.querySelector('.nav-tree__row')!);
@@ -569,9 +568,11 @@ describe('ScreenTree saved views', () => {
   it('lists a correlation view and a Trace view of the same name under their own tools', () => {
     render(<ScreenTree screens={SCREENS} tools={BOTH} views={MIXED} onOpen={() => {}} />);
     const corr = document.querySelector<HTMLElement>('[data-screen-key="@correlation"]')!;
-    expect(corr.querySelector('[data-view-id="correlation_gun-vacuum"]')).not.toBeNull();
+    expect(childItems(corr).map((e) => e.getAttribute('data-view-id'))).toContain(
+      'correlation_gun-vacuum'
+    );
     const browser = document.querySelector<HTMLElement>('[data-screen-key="@trace"]')!;
-    expect(browser.querySelector('[data-view-id="gun-vacuum"]')).not.toBeNull();
+    expect(childItems(browser).map((e) => e.getAttribute('data-view-id'))).toContain('gun-vacuum');
   });
 
   it('shows Tools with saved views even when no tool is configured', () => {
@@ -607,7 +608,7 @@ describe('ScreenTree saved views', () => {
     render(<ScreenTree screens={SCREENS} tools={TRACE} views={VIEWS} onOpen={() => {}} />);
     const browser = document.querySelector<HTMLElement>('[data-screen-key="@trace"]')!;
     expect(browser.getAttribute('aria-expanded')).toBe('true');
-    expect(browser.contains(treeItem('Gun vacuum'))).toBe(true);
+    expect(childItems(browser)).toContain(treeItem('Gun vacuum'));
     expect(treeItem('RF overnight').getAttribute('aria-level')).toBe('3');
   });
 
@@ -763,12 +764,7 @@ describe('ScreenTree Pinned branch and Pin star', () => {
     };
   }
 
-  const pinnedRows = () =>
-    Array.from(
-      document.querySelectorAll<HTMLElement>(
-        `[data-branch="pinned"] > [role="group"] > [role="treeitem"]`
-      )
-    );
+  const pinnedRows = () => childItems(document.querySelector('[data-branch="pinned"]'));
 
   it('renders Pinned even when empty, holding one inert placeholder row', () => {
     const openMember = vi.fn();
@@ -860,9 +856,7 @@ describe('ScreenTree Pinned branch and Pin star', () => {
         collections={collections([VACUUM], { recent: [{ screen: 'transfer/gtl/c' }] })}
       />
     );
-    const recentRow = document.querySelector<HTMLElement>(
-      '[data-branch="recent"] > [role="group"] > [role="treeitem"]'
-    )!;
+    const recentRow = childItems(document.querySelector('[data-branch="recent"]'))[0]!;
     const star = recentRow.querySelector<HTMLElement>('.nav-tree__action--hover')!;
     expect(star.getAttribute('aria-label')).toBe('Pin');
     expect(star.classList.contains('nav-tree__action--persistent')).toBe(false);
@@ -919,15 +913,13 @@ describe('ScreenTree filter over every branch', () => {
 
   /** The member keys rendered under a top-level branch (by data-branch). */
   function membersOf(branchName: string): string[] {
-    return Array.from(
-      document.querySelectorAll<HTMLElement>(
-        `[data-branch="${branchName}"] > [role="group"] > [role="treeitem"]`
-      )
-    ).map((row) => row.getAttribute('data-member-key') ?? '');
+    return childItems(document.querySelector(`[data-branch="${branchName}"]`)).map(
+      (row) => row.getAttribute('data-member-key') ?? ''
+    );
   }
 
   const topLabels = () =>
-    Array.from(document.querySelectorAll<HTMLElement>('[role="tree"] > [role="treeitem"]')).map(
+    Array.from(topItems()).map(
       (item) => item.querySelector(':scope > .nav-tree__row .nav-tree__label')?.textContent
     );
 

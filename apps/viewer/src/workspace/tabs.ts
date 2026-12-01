@@ -98,7 +98,7 @@
 // so users served from one origin never share a record). The layout is not
 // stored there: the dock store holds it (loadTabs' `layout` / `reopen`).
 
-import type { ManifestScreen } from '../api.js';
+import type { ListedScreen } from '../api.js';
 import { isTraceQuery } from '../config.js';
 import { isSubScreen } from '../screenList.js';
 import { memberKey, type Member, type MemberKey, type ScreenMember } from './collections.js';
@@ -1600,7 +1600,7 @@ export const HOME_CATEGORY = 'library';
 interface OrderFolder {
   name: string;
   folders: Map<string, OrderFolder>;
-  leaves: ManifestScreen[];
+  leaves: ListedScreen[];
 }
 
 /**
@@ -1611,7 +1611,7 @@ interface OrderFolder {
  * category flattened into the root, internal `@` categories dropped), else
  * null (nothing opens).
  */
-export function firstOpenKey(screens: readonly ManifestScreen[], home?: string): string | null {
+export function firstOpenKey(screens: readonly ListedScreen[], home?: string): string | null {
   if (home !== undefined) {
     const entry = screens.find(
       (s) => s.category === HOME_CATEGORY && s.id === home && s.kind === 'ir'
@@ -1634,7 +1634,7 @@ export function firstOpenKey(screens: readonly ManifestScreen[], home?: string):
     for (const segment of entry.id.split('/').slice(0, -1)) folder = folderIn(folder, segment);
     folder.leaves.push(entry);
   }
-  const first = (folder: OrderFolder): ManifestScreen | null => {
+  const first = (folder: OrderFolder): ListedScreen | null => {
     const folders = [...folder.folders.values()].sort((a, b) => a.name.localeCompare(b.name));
     for (const child of folders) {
       const hit = first(child);

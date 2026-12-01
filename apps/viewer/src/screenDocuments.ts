@@ -15,31 +15,50 @@
 //              the page fetches for itself.
 
 import type { ScreenJSON } from '@slaclab/canopy-screen-ir';
-import type { Manifest } from './api.js';
-import { fetchManifest, fetchScreenDocument } from './api.js';
+import type { Manifest, ManifestRead } from './api.js';
+import { fetchScreenDocument, readManifest } from './api.js';
 
 /** How long a started fetch waits for the page that takes it. */
 export const PREFETCH_TTL_MS = 10_000;
 /** How many started fetches are kept. */
 export const PREFETCH_MAX = 4;
 
-const manifests = new Map<string, Promise<Manifest>>();
+const manifests = new Map<string, Promise<ManifestRead>>();
 
-/** `fetchManifest`, shared by every caller while one request for the same manifest is in flight. */
+/**
+ * `readManifest`, shared by every caller while one request for the same
+ * manifest is in flight. A caller that asks for a fetch past the HTTP cache
+ * (`fresh`) does not take a request that may be answered from it, unless it
+ * says any request under way will do (`join`: the workspace's poll loop
+ * starting while a screen that just mounted is already reading the manifest).
+ */
+export function readManifestShared(
+  baseUrl: string,
+  options?: { fresh?: boolean; join?: boolean }
+): Promise<ManifestRead> {
+  const key = (fresh: boolean) => `${baseUrl}|${fresh ? 'fresh' : ''}`;
+  const fresh = options?.fresh === true;
+  const pending =
+    manifests.get(key(fresh)) ??
+    // A request past the cache serves any caller; one that may come from the
+    // cache serves only a caller that did not ask for more, or that joins.
+    (!fresh || options?.join ? manifests.get(key(!fresh)) : undefined);
+  if (pending) return pending;
+  const started = readManifest(baseUrl, { fresh });
+  manifests.set(key(fresh), started);
+  const forget = () => {
+    if (manifests.get(key(fresh)) === started) manifests.delete(key(fresh));
+  };
+  started.then(forget, forget);
+  return started;
+}
+
+/** The manifest, through `readManifestShared`. */
 export function fetchManifestShared(
   baseUrl: string,
   options?: { fresh?: boolean }
 ): Promise<Manifest> {
-  const key = `${baseUrl}|${options?.fresh ? 'fresh' : ''}`;
-  const pending = manifests.get(key);
-  if (pending) return pending;
-  const started = fetchManifest(baseUrl, options);
-  manifests.set(key, started);
-  const forget = () => {
-    if (manifests.get(key) === started) manifests.delete(key);
-  };
-  started.then(forget, forget);
-  return started;
+  return readManifestShared(baseUrl, options).then((read) => read.manifest);
 }
 
 interface Started {
@@ -53,7 +72,11 @@ function documentKey(baseUrl: string, path: string, rev: string | undefined): st
   return `${baseUrl}|${path}|${rev ?? ''}`;
 }
 
-/** Starts fetching the screen document at `path` (its manifest entry's `rev`), unless already started. */
+/**
+ * Starts fetching the screen document at `path` (its manifest entry's `rev`),
+ * unless already started. Without a `rev` the fetch is for whatever the
+ * document is now: a page that knows the revision still takes it.
+ */
 export function prefetchScreenDocument(baseUrl: string, path: string, rev?: string): void {
   const key = documentKey(baseUrl, path, rev);
   const now = Date.now();
@@ -73,7 +96,10 @@ export function prefetchScreenDocument(baseUrl: string, path: string, rev?: stri
 /**
  * The screen document at `path`: the fetch `prefetchScreenDocument` started
  * for the same base, path and rev when there is one, else a fetch of its own.
- * `fresh` fetches past the HTTP cache and never takes a started fetch.
+ * A fetch started without a rev (by a caller that held no manifest entry yet)
+ * serves any rev: it was asked for moments ago, and the revision the page
+ * holds is checked against the next manifest as always. `fresh` fetches past
+ * the HTTP cache and never takes a started fetch.
  */
 export function loadScreenDocument(
   baseUrl: string,
@@ -81,7 +107,8 @@ export function loadScreenDocument(
   rev: string | undefined,
   options?: { fresh?: boolean }
 ): Promise<ScreenJSON> {
-  const key = documentKey(baseUrl, path, rev);
+  const exact = documentKey(baseUrl, path, rev);
+  const key = started.has(exact) ? exact : documentKey(baseUrl, path, undefined);
   const early = started.get(key);
   started.delete(key);
   if (!options?.fresh && early && Date.now() - early.at <= PREFETCH_TTL_MS) {

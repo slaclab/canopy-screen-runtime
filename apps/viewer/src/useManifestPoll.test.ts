@@ -9,11 +9,14 @@ import type { ReactNode } from 'react';
 import { createElement } from 'react';
 import type { SharedManifest } from './useManifestPoll.js';
 import { createPushChannel, PUSH_SAFETY_POLL_MS } from './pushChannel.js';
+import { fetchManifestShared, resetScreenDocuments } from './screenDocuments.js';
 import {
   SharedManifestContext,
   useConditionalManifestPoll,
+  useConditionalPoll,
   useManifestPoll,
 } from './useManifestPoll.js';
+import type { Poller } from './useManifestPoll.js';
 
 const BASE = 'http://h/drafts/';
 const OPEN = 'screens/drafts/panel.screen.json';
@@ -28,6 +31,7 @@ let etag: string | null;
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  resetScreenDocuments();
   vi.useFakeTimers();
   manifest = {
     screens: [
@@ -475,5 +479,88 @@ describe('useConditionalManifestPoll with pushed manifest events', () => {
     await settle();
     expect(fetchMock).toHaveBeenCalledTimes(before + 1);
     expect(onManifest.mock.calls.at(-1)![1]).toBe('"m2"');
+  });
+});
+
+describe('the manifest loop beside a page that reads the manifest', () => {
+  it('takes the request a page already started instead of sending its own', async () => {
+    setEtag('"m1"');
+    const page = fetchManifestShared(BASE);
+    const seen = vi.fn();
+    renderHook(() => useConditionalManifestPoll(BASE, seen, { eager: true }));
+    await tick(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen.mock.calls[0]![0]).toBe(await page);
+    // Its next poll is conditional on the ETag that request was answered with.
+    await tick();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(new Headers(fetchMock.mock.calls[1]![1].headers).get('If-None-Match')).toBe('"m1"');
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it('serves a page that reads the manifest while the loop’s first poll is under way', async () => {
+    const seen = vi.fn();
+    renderHook(() => useConditionalManifestPoll(BASE, seen, { eager: true }));
+    const page = fetchManifestShared(BASE);
+    await tick(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await page).toBe(seen.mock.calls[0]![0]);
+  });
+});
+
+describe('useConditionalPoll with a poller of its own', () => {
+  it('asks again for every newly named ETag, with the validator of what it holds', async () => {
+    // What a loop over the tree view sees: its own ETag, never the manifest's.
+    const asked: (string | null)[] = [];
+    let version = 1;
+    const poller: Poller<string> = async (_base, held) => {
+      asked.push(held);
+      const own = `"t${version}"`;
+      return held === own ? { changed: false } : { changed: true, value: own, etag: own };
+    };
+    const channel = createPushChannel();
+    const seen = vi.fn();
+    renderHook(() =>
+      useConditionalPoll(BASE, poller, seen, { eager: true, push: channel.source('manifest') })
+    );
+    await tick(0);
+    await act(async () => channel.opened(['manifest-events']));
+    await tick(0);
+    expect(asked).toEqual([null, '"t1"']);
+
+    // The manifest changed, the polled value did not: asked, answered unchanged.
+    await act(async () => channel.event('manifest', { etag: '"m2"' }));
+    await tick(0);
+    expect(asked).toEqual([null, '"t1"', '"t1"']);
+    expect(seen).toHaveBeenCalledTimes(1);
+
+    // The same ETag named again: nothing to ask.
+    await act(async () => channel.event('manifest', { etag: '"m2"' }));
+    await tick(0);
+    expect(asked).toHaveLength(3);
+
+    // The polled value changed with the manifest.
+    version = 2;
+    await act(async () => channel.event('manifest', { etag: '"m3"' }));
+    await tick(0);
+    expect(asked).toEqual([null, '"t1"', '"t1"', '"t1"']);
+    expect(seen).toHaveBeenLastCalledWith('"t2"', '"t2"');
+  });
+
+  it('starts over with a new poller', async () => {
+    const first: Poller<string> = vi.fn(async () => ({ changed: true, value: 'a', etag: '"a"' }));
+    const second: Poller<string> = vi.fn(async () => ({ changed: true, value: 'b', etag: '"b"' }));
+    const seen = vi.fn();
+    const hook = renderHook(
+      ({ poller }: { poller: Poller<string> }) =>
+        useConditionalPoll(BASE, poller, seen, { eager: true }),
+      { initialProps: { poller: first } }
+    );
+    await tick(0);
+    hook.rerender({ poller: second });
+    await tick(0);
+    expect(second).toHaveBeenCalledWith(BASE, null);
+    expect(seen).toHaveBeenLastCalledWith('b', '"b"');
   });
 });
