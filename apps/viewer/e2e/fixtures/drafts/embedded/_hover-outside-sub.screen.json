@@ -1,0 +1,50 @@
+{
+  "schemaVersion": "1.0",
+  "kind": "screen",
+  "id": "embedded/_hover-outside-sub",
+  "metadata": {
+    "title": "Hover Outside Sub",
+    "source": {
+      "type": "hand-authored"
+    },
+    "size": {
+      "width": 200,
+      "height": 80
+    }
+  },
+  "macros": [],
+  "root": {
+    "id": "root",
+    "type": "absolute-canvas",
+    "props": {
+      "width": 200,
+      "height": 80
+    },
+    "geometry": {
+      "x": 0,
+      "y": 0,
+      "width": 200,
+      "height": 80
+    },
+    "children": [
+      {
+        "id": "b-sub",
+        "type": "pv-button",
+        "props": {
+          "pv": "HOV:B-SUB",
+          "label": "Zero",
+          "pressValue": 0,
+          "hoverGroups": ["b-sub"],
+          "hoverLabel": "sub = 0",
+          "hoverLabelPlacement": "right-of"
+        },
+        "geometry": {
+          "x": 120,
+          "y": 26,
+          "width": 70,
+          "height": 28
+        }
+      }
+    ]
+  }
+}

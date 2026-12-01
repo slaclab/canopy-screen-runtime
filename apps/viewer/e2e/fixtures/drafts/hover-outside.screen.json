@@ -1,0 +1,153 @@
+{
+  "schemaVersion": "1.0",
+  "kind": "screen",
+  "id": "hover-outside",
+  "metadata": {
+    "title": "Hover Outside",
+    "source": {
+      "type": "hand-authored"
+    },
+    "size": {
+      "width": 600,
+      "height": 320
+    }
+  },
+  "macros": [],
+  "root": {
+    "id": "root",
+    "type": "absolute-canvas",
+    "props": {
+      "width": 600,
+      "height": 320
+    },
+    "geometry": {
+      "x": 0,
+      "y": 0,
+      "width": 600,
+      "height": 320
+    },
+    "children": [
+      {
+        "id": "b-above",
+        "type": "pv-button",
+        "props": {
+          "pv": "HOV:B-ABOVE",
+          "label": "Zero",
+          "pressValue": 0,
+          "hoverGroups": ["b-above"],
+          "hoverLabel": "writes A = 0",
+          "hoverLabelPlacement": "above"
+        },
+        "geometry": {
+          "x": 100,
+          "y": 140,
+          "width": 90,
+          "height": 28
+        }
+      },
+      {
+        "id": "b-below",
+        "type": "pv-button",
+        "props": {
+          "pv": "HOV:B-BELOW",
+          "label": "Zero",
+          "pressValue": 0,
+          "hoverGroups": ["b-below"],
+          "hoverLabel": "writes B = 0",
+          "hoverLabelPlacement": "below"
+        },
+        "geometry": {
+          "x": 250,
+          "y": 140,
+          "width": 90,
+          "height": 28
+        }
+      },
+      {
+        "id": "b-left",
+        "type": "pv-button",
+        "props": {
+          "pv": "HOV:B-LEFT",
+          "label": "Zero",
+          "pressValue": 0,
+          "hoverGroups": ["b-left"],
+          "hoverLabel": "writes C = 0",
+          "hoverLabelPlacement": "left-of"
+        },
+        "geometry": {
+          "x": 420,
+          "y": 60,
+          "width": 90,
+          "height": 28
+        }
+      },
+      {
+        "id": "b-right",
+        "type": "pv-button",
+        "props": {
+          "pv": "HOV:B-RIGHT",
+          "label": "Zero",
+          "pressValue": 0,
+          "hoverGroups": ["b-right"],
+          "hoverLabel": "writes D = 0",
+          "hoverLabelPlacement": "right-of"
+        },
+        "geometry": {
+          "x": 100,
+          "y": 240,
+          "width": 90,
+          "height": 28
+        }
+      },
+      {
+        "id": "b-edge",
+        "type": "pv-button",
+        "props": {
+          "pv": "HOV:B-EDGE",
+          "label": "Zero",
+          "pressValue": 0,
+          "hoverGroups": ["b-edge"],
+          "hoverLabel": "writes EDGE = 0",
+          "hoverLabelPlacement": "above"
+        },
+        "geometry": {
+          "x": 8,
+          "y": 6,
+          "width": 90,
+          "height": 28
+        }
+      },
+      {
+        "id": "b-corner",
+        "type": "pv-button",
+        "props": {
+          "pv": "HOV:B-CORNER",
+          "label": "Zero",
+          "pressValue": 0,
+          "hoverGroups": ["b-corner"],
+          "hoverLabel": "writes CORNER = 0, after you confirm",
+          "hoverLabelPlacement": "right-of"
+        },
+        "geometry": {
+          "x": 500,
+          "y": 286,
+          "width": 90,
+          "height": 28
+        }
+      },
+      {
+        "id": "embed",
+        "type": "embedded-display",
+        "props": {
+          "file": "embedded/_hover-outside-sub.screen.json"
+        },
+        "geometry": {
+          "x": 300,
+          "y": 190,
+          "width": 200,
+          "height": 80
+        }
+      }
+    ]
+  }
+}
