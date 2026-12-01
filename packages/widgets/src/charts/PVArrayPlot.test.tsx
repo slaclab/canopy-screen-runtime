@@ -167,6 +167,70 @@ describe('PVArrayPlot', () => {
     expect(lastOption().xAxis.data).toEqual(['1', '2', '3']);
   });
 
+  it('places each sample at its x value when xValues is given', () => {
+    pvs['D1'] = { connected: true, value: 1 };
+    pvs['D2'] = { connected: true, value: 2 };
+    pvs['D3'] = { connected: false, value: 0 };
+    pvs['E1'] = { connected: true, value: 5 };
+    const { container } = renderPlot({
+      mode: 'line',
+      xLabels: ['s (m)'],
+      xValues: [101.5, 104, 112.25],
+      curves: [
+        { name: 'D', y_channels: ['D1', 'D2', 'D3'] },
+        { name: 'E', y_channels: ['E1'] },
+      ],
+    });
+    const option = lastOption();
+    expect(option.xAxis.type).toBe('value');
+    expect(option.xAxis.scale).toBe(true);
+    expect(option.xAxis.name).toBe('s (m)');
+    expect(option.xAxis).not.toHaveProperty('data');
+    // A gap keeps its place on the axis; it is still not drawn or bridged.
+    expect(option.series[0].data).toEqual([
+      [101.5, 1],
+      [104, 2],
+      [112.25, null],
+    ]);
+    expect(option.series[1].data).toEqual([[101.5, 5]]);
+    // The drawn values stay one per channel slot; the places are published beside them.
+    expect(plotValues(container)).toEqual({ D: [1, 2, null], E: [5] });
+    const root = container.querySelector('[data-plot-values]')!;
+    expect(JSON.parse(root.getAttribute('data-plot-x')!)).toEqual([101.5, 104, 112.25]);
+  });
+
+  it('does not draw a sample whose x value is missing or not a number', () => {
+    for (const n of ['F1', 'F2', 'F3', 'F4']) pvs[n] = { connected: true, value: 7 };
+    const { container } = renderPlot({
+      mode: 'bar',
+      xValues: [1, 'two', '3.5'],
+      curves: [{ name: 'F', y_channels: ['F1', 'F2', 'F3', 'F4'] }],
+    });
+    expect(lastOption().series[0].data).toEqual([
+      [1, 7],
+      [null, null],
+      [3.5, 7],
+      [null, null],
+    ]);
+    const root = container.querySelector('[data-plot-values]')!;
+    expect(JSON.parse(root.getAttribute('data-plot-x')!)).toEqual([1, null, 3.5, null]);
+  });
+
+  it('stands at equal steps, and publishes no places, without a usable xValues', () => {
+    pvs['G1'] = { connected: true, value: 1 };
+    for (const xValues of [undefined, [], 'nope', 3]) {
+      const { container } = renderPlot({
+        xValues,
+        curves: [{ name: 'G', y_channels: ['G1', 'G2'] }],
+      });
+      expect(lastOption().xAxis.type).toBe('category');
+      expect(lastOption().xAxis.data).toEqual(['1', '2']);
+      expect(lastOption().series[0].data).toEqual([1, null]);
+      expect(container.querySelector('[data-plot-x]')).toBeNull();
+      cleanup();
+    }
+  });
+
   it('renders an empty plot for absent or malformed curves', () => {
     const { container } = renderPlot({ curves: 'nope' });
     expect(plotValues(container)).toEqual({});

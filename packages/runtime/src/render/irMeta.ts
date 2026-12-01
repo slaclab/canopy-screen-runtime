@@ -130,7 +130,7 @@ export const IR_DESCRIPTIONS: Record<string, string> = {
   'image-view': 'Static image from a file.',
   line: 'Straight or polyline segment.',
   polygon: 'Closed polygon shape.',
-  'pv-array-plot': 'Plot of an array PV against its index.',
+  'pv-array-plot': 'Plot of scalar PVs gathered into curves, at equal steps or at given x values.',
   'pv-button': 'Button that writes a value to a PV.',
   'pv-byte-led': 'Row of LEDs showing the bits of an integer PV.',
   'pv-checkbox': 'Checkbox bound to a PV.',

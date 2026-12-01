@@ -96,12 +96,13 @@
       "curves",
       "yAxes",
       "xLabels",
+      "xValues",
       "mode",
       "scale"
     ],
     "verbatim": false,
     "displayName": "PV Array Plot",
-    "description": "Plot of an array PV against its index.",
+    "description": "Plot of scalar PVs gathered into curves, at equal steps or at given x values.",
     "category": "chart",
     "supportsChildren": false
   },

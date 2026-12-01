@@ -1,8 +1,12 @@
 // ECharts bar or line plot of scalar PVs gathered into arrays: each curve lists
 // one channel per sample (`y_channels`), so a BPM row or a magnet family plots
 // as one series. A disconnected, missing or non-numeric channel is a gap
-// (`null`), never a stale or zero value. The root element carries the values as
-// drawn in `data-plot-values`, the hook a headless walk samples.
+// (`null`), never a stale or zero value. The samples stand at equal steps,
+// numbered from 1, unless `xValues` gives each sample slot its place on the x
+// axis (a position along a line, say); a slot with no usable place is not
+// drawn. The root element carries the values as drawn in `data-plot-values`,
+// the hook a headless walk samples, and with `xValues` the places in
+// `data-plot-x`.
 
 import type { ComponentType, CSSProperties } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -65,6 +69,16 @@ export function toScalarSample(value: unknown): number | null {
   return null;
 }
 
+/**
+ * The x value of each sample slot from the `xValues` prop: a finite number or
+ * numeric string, else `null` (no place). `undefined` when the prop is absent,
+ * empty or not a list, which means equal steps.
+ */
+export function xValuesOf(value: unknown): (number | null)[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  return value.map(toScalarSample);
+}
+
 // PyDM-style titles are sometimes HTML; ECharts wants plain text.
 function stripHtml(value: string): string {
   return value.replace(/<[^>]*>/g, '').trim();
@@ -93,6 +107,7 @@ export function PVArrayPlot({ layout, props }: WidgetRendererProps) {
   const rawCurves = props.curves;
   const rawYAxes = props.yAxes;
   const rawXLabels = props.xLabels;
+  const rawXValues = props.xValues;
   const title = typeof props.title === 'string' ? props.title : undefined;
   const mode = props.mode === 'bar' ? 'bar' : 'line';
   const scale = typeof props.scale === 'number' && Number.isFinite(props.scale) ? props.scale : 1;
@@ -128,6 +143,16 @@ export function PVArrayPlot({ layout, props }: WidgetRendererProps) {
     return JSON.stringify(out);
   }, [curves, drawn]);
 
+  // With `xValues`: the place of every sample slot of the longest curve, null
+  // where the list has none. Without: undefined, and the plot stands at steps.
+  const places = useMemo(() => {
+    const xs = xValuesOf(rawXValues);
+    if (xs === undefined) return undefined;
+    const length = channels.reduce((m, list) => Math.max(m, list.length), 0);
+    return Array.from({ length }, (_v, j) => xs[j] ?? null);
+  }, [rawXValues, channels]);
+  const plotX = useMemo(() => (places ? JSON.stringify(places) : undefined), [places]);
+
   // Chart text does not inherit CSS: draw with the wrapper's own family, named
   // only once it has loaded so the option changes (and the chart redraws) then.
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -142,7 +167,12 @@ export function PVArrayPlot({ layout, props }: WidgetRendererProps) {
     const series = curves.map((c, i) => ({
       name: arrayCurveName(c, i),
       type: mode,
-      data: drawn[i] ?? [],
+      data: places
+        ? (drawn[i] ?? []).map((v, j) => {
+            const x = places[j] ?? null;
+            return x === null ? [null, null] : [x, v];
+          })
+        : (drawn[i] ?? []),
       ...(mode === 'line' ? { showSymbol: true, symbolSize: 4, connectNulls: false } : {}),
       lineStyle: mode === 'line' ? { color: c.color, width: 1 } : undefined,
       itemStyle: { color: c.color },
@@ -163,9 +193,14 @@ export function PVArrayPlot({ layout, props }: WidgetRendererProps) {
       grid: { left: 48, right: 16, top: title ? 32 : 16, bottom: gridBottom },
       tooltip: { trigger: 'axis' as const },
       xAxis: {
-        type: 'category' as const,
+        // `scale`: the axis spans the places given, it does not reach back to 0.
+        ...(places
+          ? { type: 'value' as const, scale: true }
+          : {
+              type: 'category' as const,
+              data: Array.from({ length }, (_v, j) => String(j + 1)),
+            }),
         name: xName,
-        data: Array.from({ length }, (_v, j) => String(j + 1)),
         ...themedAxisParts(),
         axisLabel: { fontSize: 9, color: PLOT_COLORS.text },
       },
@@ -178,12 +213,13 @@ export function PVArrayPlot({ layout, props }: WidgetRendererProps) {
       legend,
       series,
     };
-  }, [curves, drawn, mode, rawYAxes, rawXLabels, title, chartFont]);
+  }, [curves, drawn, places, mode, rawYAxes, rawXLabels, title, chartFont]);
 
   return (
     <div
       ref={wrapperRef}
       data-plot-values={plotValues}
+      data-plot-x={plotX}
       style={{ width: layout.width, height: layout.height, overflow: 'hidden' }}
     >
       {channels.map((list, ci) =>
