@@ -202,6 +202,250 @@ describe('widget actions', () => {
     expect(host.resolveManifest).toHaveBeenCalledWith('a/b/details.screen.json');
   });
 
+  describe('props.confirmWrites', () => {
+    function gated(node: WidgetNode) {
+      const options: unknown[] = [];
+      const gate: WriteGateService = {
+        confirmWrites: () => false,
+        run: async (writes, ...rest) => {
+          options.push(rest.length === 0 ? undefined : rest[0]);
+          return writes.map(() => ({
+            outcome: 'confirmed' as const,
+            code: null,
+            status: null,
+            detail: 'written',
+            coalesced: false,
+          }));
+        },
+      };
+      render(
+        wrap(
+          <WriteGate.Provider value={gate}>
+            <ScreenRenderer screen={doc('top', [node])} />
+          </WriteGate.Provider>
+        )
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+      return options;
+    }
+    const write = [{ type: 'write_pv', pvName: 'X:A', value: 1 }];
+
+    it("asks the gate to confirm the click's run when the node sets it true", async () => {
+      const node = button('b1', 'Go', write);
+      const options = gated({ ...node, props: { ...node.props, confirmWrites: true } });
+      await waitFor(() => expect(options).toEqual([{ confirm: true }]));
+    });
+
+    it('gives the gate no options on a node without it, or with a plain no', async () => {
+      for (const value of [undefined, false, 'false']) {
+        const node = button('b1', 'Go', write);
+        const props = value === undefined ? node.props : { ...node.props, confirmWrites: value };
+        const options = gated({ ...node, props });
+        await waitFor(() => expect(options).toEqual([undefined]));
+        cleanup();
+      }
+    });
+
+    it('asks for any other value: "true", 1, a macro result', async () => {
+      for (const value of ['true', 1, 'yes']) {
+        const node = button('b1', 'Go', write);
+        const options = gated({ ...node, props: { ...node.props, confirmWrites: value } });
+        await waitFor(() => expect(options).toEqual([{ confirm: true }]));
+        cleanup();
+      }
+    });
+  });
+
+  describe('staged entries and apply_staged', () => {
+    function entry(id: string, pv: string, y: number, stage?: string): WidgetNode {
+      return {
+        id,
+        type: 'pv-text-input',
+        props: stage === undefined ? { pv } : { pv, stage },
+        geometry: { x: 10, y, width: 100, height: 30 },
+      };
+    }
+    function setup(nodes: WidgetNode[], answer: 'declined' | 'confirmed' = 'confirmed') {
+      const runs: WriteRequest[][] = [];
+      const gate: WriteGateService = {
+        confirmWrites: () => false,
+        run: async (writes) => {
+          runs.push([...writes]);
+          if (answer === 'declined') return 'declined';
+          return writes.map(() => ({
+            outcome: 'confirmed' as const,
+            code: null,
+            status: null,
+            detail: 'written',
+            coalesced: false,
+          }));
+        },
+      };
+      const put = vi.spyOn(service, 'put');
+      render(
+        wrap(
+          <WriteGate.Provider value={gate}>
+            <ScreenRenderer screen={doc('top', nodes)} />
+          </WriteGate.Provider>
+        )
+      );
+      return { runs, put };
+    }
+    async function type(nodeId: string, text: string) {
+      const input = await waitFor(() => {
+        const el = document.querySelector(`[data-node-id="${nodeId}"] input`) as HTMLInputElement;
+        expect(el.disabled).toBe(false);
+        return el;
+      });
+      fireEvent.change(input, { target: { value: text } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      return input;
+    }
+    const applyButton = button('apply', 'Apply', [{ type: 'apply_staged', scope: 'set' }]);
+
+    it('Enter in staging entries writes nothing; Apply writes them as one run and clears them', async () => {
+      const { runs, put } = setup([
+        entry('e1', 'sim://sine', 50, 'set'),
+        entry('e2', 'sim://ramp', 90, 'set'),
+        applyButton,
+      ]);
+      const first = await type('e1', '2.5');
+      const second = await type('e2', '4');
+      expect(runs).toEqual([]);
+      expect(first.value).toBe('2.5');
+      expect(document.querySelectorAll('[data-staged="true"]')).toHaveLength(2);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+      await waitFor(() => expect(runs).toHaveLength(1));
+      expect(runs[0]).toEqual([
+        { pv: 'sim://sine', value: 2.5, entered: '2.5' },
+        { pv: 'sim://ramp', value: 4, entered: '4' },
+      ]);
+      await waitFor(() =>
+        expect(document.querySelectorAll('[data-staged="true"]')).toHaveLength(0)
+      );
+      expect(second.value).not.toBe('4');
+      expect(put).not.toHaveBeenCalled();
+    });
+
+    it('a declined Apply keeps the staged values in their entries', async () => {
+      const { runs } = setup([entry('e1', 'sim://sine', 50, 'set'), applyButton], 'declined');
+      const input = await type('e1', '2.5');
+      fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+      await waitFor(() => expect(runs).toHaveLength(1));
+      expect(input.value).toBe('2.5');
+      expect(document.querySelectorAll('[data-staged="true"]')).toHaveLength(1);
+    });
+
+    it('clear_staged returns the entries to the live value, unwritten', async () => {
+      const { runs } = setup([
+        entry('e1', 'sim://sine', 50, 'set'),
+        button('reset', 'Reset', [{ type: 'clear_staged', scope: 'set' }]),
+      ]);
+      await type('e1', '2.5');
+      fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+      await waitFor(() =>
+        expect(document.querySelectorAll('[data-staged="true"]')).toHaveLength(0)
+      );
+      expect(runs).toEqual([]);
+    });
+
+    it('an entry without a stage on the same screen writes on Enter, as before', async () => {
+      const { runs } = setup([entry('e1', 'sim://sine', 50), applyButton]);
+      await type('e1', '2.5');
+      await waitFor(() => expect(runs).toHaveLength(1));
+      expect(runs[0]).toEqual([{ pv: 'sim://sine', value: 2.5, entered: '2.5' }]);
+      expect(document.querySelectorAll('[data-staged="true"]')).toHaveLength(0);
+    });
+
+    describe('while nothing is staged', () => {
+      const resetButton: WidgetNode = {
+        ...button('reset', 'Reset', [{ type: 'clear_staged', scope: 'set' }]),
+        geometry: { x: 150, y: 10, width: 100, height: 30 },
+      };
+      const node = (id: string) => document.querySelector(`[data-node-id="${id}"]`) as HTMLElement;
+      const badge = (id: string) =>
+        node(id).querySelector('[data-testid="canopy-staged-count"]')?.textContent ?? null;
+
+      it('Apply and Reset are disabled and say why; a click runs nothing', async () => {
+        const { runs } = setup([entry('e1', 'sim://sine', 50, 'set'), applyButton, resetButton]);
+        for (const id of ['apply', 'reset']) {
+          expect(node(id).getAttribute('aria-disabled')).toBe('true');
+          expect(node(id).getAttribute('title')).toBe('nothing staged');
+          expect(node(id).querySelector('button')?.getAttribute('aria-disabled')).toBe('true');
+          expect(badge(id)).toBeNull();
+          expect(node(id).getAttribute('data-staged-count')).toBe('0');
+        }
+        fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+        expect(runs).toEqual([]);
+      });
+
+      it('they come alive with the count of staged values, and go back after the write', async () => {
+        const { runs } = setup([
+          entry('e1', 'sim://sine', 50, 'set'),
+          entry('e2', 'sim://ramp', 90, 'set'),
+          entry('e3', 'sim://noise', 130, 'other'),
+          applyButton,
+          resetButton,
+        ]);
+        await type('e1', '2.5');
+        await waitFor(() => expect(badge('apply')).toBe('1'));
+        await type('e2', '4');
+        await type('e3', '7');
+        await waitFor(() => expect(badge('apply')).toBe('2'));
+        expect(badge('reset')).toBe('2');
+        expect(node('apply').getAttribute('data-staged-count')).toBe('2');
+        expect(node('apply').getAttribute('aria-disabled')).toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+        await waitFor(() => expect(runs).toHaveLength(1));
+        await waitFor(() => expect(node('apply').getAttribute('aria-disabled')).toBe('true'));
+        expect(badge('apply')).toBeNull();
+      });
+
+      it('a node that also carries another action stays live', async () => {
+        const mixed = button('mixed', 'Apply and close', [
+          { type: 'apply_staged', scope: 'set' },
+          { type: 'close_display' },
+        ]);
+        const host = makeHost();
+        render(wrap(<ScreenRenderer screen={doc('top', [mixed])} />, host));
+        expect(node('mixed').getAttribute('aria-disabled')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Apply and close' }));
+        await waitFor(() => expect(host.close).toHaveBeenCalled());
+      });
+
+      it('a node with no staging action carries no count', () => {
+        setup([button('w', 'Go', [{ type: 'write_pv', pvName: 'X:A', value: 1 }])]);
+        expect(node('w').getAttribute('data-staged-count')).toBeNull();
+        expect(node('w').getAttribute('aria-disabled')).toBeNull();
+      });
+    });
+
+    it('an Apply button is inert while the gate refuses machine writes', async () => {
+      const reason = 'writes are off';
+      const inert = { disabled: true, reason };
+      const gate: WriteGateService = {
+        confirmWrites: () => false,
+        run: vi.fn(async () => []),
+        writes: () => inert,
+        subscribeWrites: () => () => {},
+      };
+      render(
+        wrap(
+          <WriteGate.Provider value={gate}>
+            <ScreenRenderer screen={doc('top', [applyButton])} />
+          </WriteGate.Provider>
+        )
+      );
+      const wrapper = document.querySelector('[data-node-id="apply"]') as HTMLElement;
+      expect(wrapper.getAttribute('aria-disabled')).toBe('true');
+      expect(wrapper.getAttribute('title')).toBe(reason);
+      fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+      expect(gate.run).not.toHaveBeenCalled();
+    });
+  });
+
   it('attaches no click handler when the actions list is malformed', async () => {
     const put = vi.spyOn(service, 'put');
     const screenJson = doc('top', [

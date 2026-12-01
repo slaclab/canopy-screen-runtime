@@ -38,6 +38,33 @@ export interface WriteRunOptions {
    * promise never rejects and may resolve to an empty list.
    */
   tail?: Promise<readonly WriteRequest[]>;
+  /**
+   * The screen asks for the confirmation dialog before this run. It only adds
+   * a dialog: a gate that asks on its own account (the deployment's setting,
+   * a backend whose write state is `asked`) asks whatever this says.
+   */
+  confirm?: boolean;
+  /**
+   * Name the channel in the run's summary when a write was not confirmed, and
+   * say whether its value was sent: "<channel>: not sent; <detail> (k of n
+   * written)", "<channel>: sent, readback differs; <detail> ...". For a run
+   * whose writes the operator did not just type one by one (a whole scope of
+   * staged values).
+   */
+  nameStopped?: boolean;
+  /**
+   * Stop the run at the first write that is not confirmed, a readback
+   * mismatch and an unconfirmed write included. Without it a run goes on
+   * after those two, as a click's writes always have.
+   */
+  stopUnlessConfirmed?: boolean;
+  /**
+   * Asked for each listed write just before it is sent, and for all of them
+   * when the dialog is confirmed: why the write must not be sent any more
+   * (text for the summary), or null. A reason stops the run there; that
+   * write and those after it are not sent.
+   */
+  check?: (write: WriteRequest, index: number) => string | null;
 }
 
 /** `'declined'`, or the outcome of each write that was sent, in order. */
@@ -46,7 +73,8 @@ export type WriteRunResult = 'declined' | readonly WriteOutcome[];
 /**
  * The gate a composition root provides for machine writes.
  *
- * `run()` takes one click's writes: at most one confirmation dialog, then the
+ * `run()` takes one click's writes: at most one confirmation dialog (the
+ * gate's own rule, or the run's `confirm` option), then the
  * writes in order, continuing only after `confirmed`, `mismatch` or
  * `unconfirmed` (a `release` write: see `WriteRequest.release`). It never
  * rejects.
@@ -63,6 +91,11 @@ export interface WriteGateService {
   writes?(): WritesState;
   /** Calls `listener` when `writes()` may have changed. Returns an unsubscribe. */
   subscribeWrites?(listener: () => void): () => void;
+  /**
+   * Show `text` where the gate shows the results of writes, for a run that
+   * was refused before it reached the gate. Sends nothing.
+   */
+  refused?(text: string): void;
 }
 
 /**

@@ -39,10 +39,9 @@ import type { CSSProperties, MouseEvent, ReactNode } from 'react';
 import {
   canopyDefaultFlat,
   isSupportedSchemaVersion,
-  readActions,
   SUPPORTED_SCHEMA_VERSIONS,
 } from '@slaclab/canopy-screen-ir';
-import type { Action, ColorRole, FlatScheme } from '@slaclab/canopy-screen-ir';
+import type { ColorRole, FlatScheme } from '@slaclab/canopy-screen-ir';
 import type {
   Geometry,
   MacroValues,
@@ -53,13 +52,24 @@ import type {
 import type { FormulaDeclaration } from '@slaclab/canopy-screen-ir';
 import {
   AssetResolverContext,
+  CONFIRM_WRITES_PROP,
+  asksToConfirm,
   PVServiceContext,
   RenderModeContext,
+  Staging,
   WRITES_INERT_PROP,
+  createStagingStore,
   useWriteGate,
   widgetRegistry,
 } from '@slaclab/canopy-screen-widgets';
-import type { RenderMode, ResolveAsset, WriteGateService } from '@slaclab/canopy-screen-widgets';
+import type {
+  RenderMode,
+  ResolveAsset,
+  StagingStore,
+  WriteGateService,
+} from '@slaclab/canopy-screen-widgets';
+import { isStagingAction, readNodeActions } from '../actions/staged.js';
+import type { RuntimeAction } from '../actions/staged.js';
 import { isGateBypass } from '../channels.js';
 import { childMacros, resolveScreenMacros, substituteMacros, substituteProps } from '../macros.js';
 import { applyRuleOutputs } from '../rules/applyRules.js';
@@ -316,11 +326,79 @@ function wrapperAttributes(
   return attrs;
 }
 
-/** Whether an action list holds a write that goes to the machine. */
-function hasMachineWrite(actions: readonly Action[], macros: MacroValues): boolean {
+/**
+ * Whether an action list holds a write that goes to the machine: a `write_pv`
+ * to a machine channel, or an `apply_staged` (staged values are machine
+ * channels' only).
+ */
+function hasMachineWrite(actions: readonly RuntimeAction[], macros: MacroValues): boolean {
   return actions.some(
-    (a) => a.type === 'write_pv' && !isGateBypass(substituteMacros(a.pvName, macros))
+    (a) =>
+      a.type === 'apply_staged' ||
+      (a.type === 'write_pv' && !isGateBypass(substituteMacros(a.pvName, macros)))
   );
+}
+
+/** The hover of a node whose staging actions have nothing to act on. */
+const NOTHING_STAGED = 'nothing staged';
+/** The hover of a node whose staging scope a run is writing now. */
+const STAGED_BEING_WRITTEN = 'the staged values are being written';
+
+/** The count badge of a node with staging actions: its top right corner. */
+const STAGED_COUNT_STYLE: CSSProperties = {
+  position: 'absolute',
+  top: 2,
+  right: 2,
+  minWidth: 16,
+  height: 16,
+  padding: '0 4px',
+  boxSizing: 'border-box',
+  borderRadius: 8,
+  font: '600 11px/16px var(--canopy-font-mono, monospace)',
+  textAlign: 'center',
+  color: 'var(--cds-text-inverse)',
+  background: 'var(--cds-background-inverse)',
+  pointerEvents: 'none',
+};
+
+/** Re-renders the caller on every change of `store` (never, when null). */
+function useStagingChanges(store: StagingStore | null): void {
+  const subscribe = useCallback(
+    (listener: () => void) => store?.subscribe(listener) ?? NO_SUBSCRIPTION,
+    [store]
+  );
+  const version = useCallback(() => store?.version() ?? 0, [store]);
+  useSyncExternalStore(subscribe, version, version);
+}
+
+/** The scopes of `actions`' staging actions, each once, macros substituted. */
+function stagingScopes(actions: readonly RuntimeAction[], macros: MacroValues): string[] {
+  return [
+    ...new Set(actions.filter(isStagingAction).map((a) => substituteMacros(a.scope, macros))),
+  ];
+}
+
+/**
+ * The staging store of one screen instance: a new one for each screen
+ * document and each set of macro values, answering to the store of the screen
+ * embedding it (the one in context) while mounted. Values staged on a screen
+ * go when the screen is reloaded, replaced or re-targeted.
+ */
+function useStagingInstance(screen: ScreenJSON, macros: MacroValues): StagingStore {
+  const parent = useContext(Staging);
+  const key = JSON.stringify(macros);
+  const [held, setHeld] = useState(() => ({
+    screen,
+    key,
+    parent,
+    store: createStagingStore(parent),
+  }));
+  if (held.screen !== screen || held.key !== key || held.parent !== parent) {
+    setHeld({ screen, key, parent, store: createStagingStore(parent) });
+  }
+  const store = held.store;
+  useEffect(() => store.link(), [store]);
+  return store;
 }
 
 const NO_SUBSCRIPTION = () => {};
@@ -427,6 +505,8 @@ function MountedNodeView({
   // The screen's write gate (the viewer's, per screen), or null: machine
   // writes of a click's actions then go straight through pvService.
   const gate = useWriteGate();
+  // The screen's staged values, for `apply_staged` / `clear_staged`.
+  const staging = useContext(Staging);
   const writesInert = useWritesInertReason(gate);
   const [hovered, setHovered] = useState(false);
   // The open menu of a click whose actions are alternatives (actionMenu.tsx).
@@ -465,6 +545,14 @@ function MountedNodeView({
   useRegisterDeviceChannels(ownDevice ?? inherited, deviceRuleChannels, 'rule');
   const effective = applyRuleOutputs(irProps, node.geometry, node.rules, outputs);
   const deviceHover = useDeviceHover(ownDevice, effective.visible);
+  // A node carrying a staging action (in its rule-patched props, as its
+  // click reads them) follows the store: it is inert while its scopes hold
+  // nothing or are being written, and shows how many values they hold.
+  const followsStaging =
+    staging !== null &&
+    Array.isArray(effective.props.actions) &&
+    readNodeActions(effective.props).some(isStagingAction);
+  useStagingChanges(followsStaging ? staging : null);
 
   if (idChain.includes(node.id)) {
     console.warn(`widget '${node.id}' appears in its own ancestor chain; skipping (cycle)`);
@@ -486,8 +574,25 @@ function MountedNodeView({
   // A list with a machine write is inert while the gate refuses machine
   // writes: no click handler, so nothing in it runs (no navigation, no
   // toast); the reason is its hover and reaches the widget for its button.
-  const actions = readActions(effective.props);
-  const inertReason = writesInert !== null && hasMachineWrite(actions, macros) ? writesInert : null;
+  const actions = readNodeActions(effective.props);
+  // The values staged in the scopes of the node's staging actions, or null
+  // on a node with none. A node whose every action is a staging action can do
+  // nothing while that is zero: it is inert, as under a gate that refuses.
+  const scopes = stagingScopes(actions, macros);
+  const stagedCount =
+    scopes.length === 0 ? null : scopes.reduce((n, s) => n + (staging?.count(s) ?? 0), 0);
+  if (stagedCount !== null) attrs['data-staged-count'] = String(stagedCount);
+  const nothingStaged = stagedCount === 0 && actions.every(isStagingAction);
+  // A scope a run is writing takes no second Apply and no Clear.
+  const beingWritten = staging !== null && scopes.some((s) => staging.busy(s));
+  const inertReason =
+    writesInert !== null && hasMachineWrite(actions, macros)
+      ? writesInert
+      : beingWritten
+        ? STAGED_BEING_WRITTEN
+        : nothingStaged
+          ? NOTHING_STAGED
+          : null;
   if (inertReason !== null) {
     attrs['aria-disabled'] = 'true';
     attrs.title = inertReason;
@@ -538,7 +643,7 @@ function MountedNodeView({
   }
   if (ownDevice !== null) style.pointerEvents = 'auto';
   if (clickable) style.cursor = 'pointer';
-  const run = (chosen: readonly Action[]) => {
+  const run = (chosen: readonly RuntimeAction[]) => {
     void dispatchActions(chosen, {
       ...host,
       macros,
@@ -550,6 +655,9 @@ function MountedNodeView({
       resolveManifest: (file) =>
         host.resolveManifest(resolveAgainstChain(embed.topScreenPath, embed.chain, file)),
       gate,
+      // The node asks for the dialog before its click's machine writes.
+      confirm: asksToConfirm(effective.props[CONFIRM_WRITES_PROP]),
+      staging,
     }).catch((err: unknown) => {
       host.showError(err instanceof Error ? err.message : String(err));
     });
@@ -569,6 +677,11 @@ function MountedNodeView({
           placement={hoverLabelPlacement(effective.props)}
           flat={flat}
         />
+      )}
+      {stagedCount !== null && stagedCount > 0 && (
+        <span data-testid="canopy-staged-count" style={STAGED_COUNT_STYLE}>
+          {stagedCount}
+        </span>
       )}
       {menuAt !== null && asMenu && (
         <PopupMenu
@@ -823,23 +936,28 @@ function EmbeddedScreenView({
     [parentResolve, authoredRef]
   );
 
+  // This instance's own staged values, answering to the embedding screen's.
+  const stagingStore = useStagingInstance(screen, macros);
+
   return (
     <AssetResolverContext.Provider value={resolveAsset}>
       <EmbedContext.Provider value={childEmbed}>
-        <div
-          data-testid="embedded-screen"
-          data-screen-id={screen.id}
-          style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}
-        >
-          <ScreenPVScope formulas={screen.formulas} macros={macros}>
-            <WidgetNodeView
-              node={screen.root}
-              macros={macros}
-              formulas={screen.formulas}
-              idChain={[]}
-            />
-          </ScreenPVScope>
-        </div>
+        <Staging.Provider value={stagingStore}>
+          <div
+            data-testid="embedded-screen"
+            data-screen-id={screen.id}
+            style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}
+          >
+            <ScreenPVScope formulas={screen.formulas} macros={macros}>
+              <WidgetNodeView
+                node={screen.root}
+                macros={macros}
+                formulas={screen.formulas}
+                idChain={[]}
+              />
+            </ScreenPVScope>
+          </div>
+        </Staging.Provider>
       </EmbedContext.Provider>
     </AssetResolverContext.Provider>
   );
@@ -891,6 +1009,7 @@ export function ScreenRenderer({
   const [devices, setDevices] = useState(() => ({ screen, store: new DeviceStore() }));
   if (devices.screen !== screen) setDevices({ screen, store: new DeviceStore() });
   const deviceStore = devices.store;
+  const stagingStore = useStagingInstance(screen, effectiveMacros);
   const host = useContext(ActionHostContext);
   const rootRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -910,30 +1029,32 @@ export function ScreenRenderer({
       <SchemeContext.Provider value={colorScheme}>
         <EmbedContext.Provider value={embed}>
           <DeviceStoreContext.Provider value={deviceStore}>
-            <div
-              ref={rootRef}
-              className="canopy-screen"
-              data-testid="screen-root"
-              data-screen-id={screen.id}
-              data-scheme={colorScheme.meta.flatHash}
-              data-render-mode={mode}
-              style={{
-                position: 'relative',
-                width: screen.metadata.size.width,
-                height: screen.metadata.size.height,
-                overflow: 'hidden',
-              }}
-            >
-              <ScreenPVScope formulas={screen.formulas} macros={effectiveMacros}>
-                <WidgetNodeView
-                  node={screen.root}
-                  macros={effectiveMacros}
-                  formulas={screen.formulas}
-                  idChain={[]}
-                />
-                {host.plotPVs !== undefined && <DeviceMenu plotPVs={host.plotPVs} />}
-              </ScreenPVScope>
-            </div>
+            <Staging.Provider value={stagingStore}>
+              <div
+                ref={rootRef}
+                className="canopy-screen"
+                data-testid="screen-root"
+                data-screen-id={screen.id}
+                data-scheme={colorScheme.meta.flatHash}
+                data-render-mode={mode}
+                style={{
+                  position: 'relative',
+                  width: screen.metadata.size.width,
+                  height: screen.metadata.size.height,
+                  overflow: 'hidden',
+                }}
+              >
+                <ScreenPVScope formulas={screen.formulas} macros={effectiveMacros}>
+                  <WidgetNodeView
+                    node={screen.root}
+                    macros={effectiveMacros}
+                    formulas={screen.formulas}
+                    idChain={[]}
+                  />
+                  {host.plotPVs !== undefined && <DeviceMenu plotPVs={host.plotPVs} />}
+                </ScreenPVScope>
+              </div>
+            </Staging.Provider>
           </DeviceStoreContext.Provider>
         </EmbedContext.Provider>
       </SchemeContext.Provider>
