@@ -791,6 +791,7 @@ export function WorkspacePage({ screensBaseUrl, config }: WorkspacePageProps) {
     plot: trace !== undefined,
     correlation: tools.includes('correlation'),
     detailsUrl: config?.pvDetails?.url,
+    valueSetsPath: config?.valueSets?.path,
   });
   const hostForTab = useCallback((key: string) => hostFor(tabsFor(key)), [hostFor, tabsFor]);
 

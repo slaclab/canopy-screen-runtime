@@ -5,12 +5,15 @@
 //
 // The screen IR's `readActions` drops a list holding a type it does not know,
 // so the renderer reads a node's actions with `readNodeActions`, which also
-// takes these two and the runtime's other own action, `wait` (wait.ts).
+// takes these two and the runtime's other own actions: `wait` (wait.ts),
+// `save_values` and `restore_values` (valueSets.ts).
 
 import { isAction } from '@slaclab/canopy-screen-ir';
 import type { Action } from '@slaclab/canopy-screen-ir';
 import { isWaitAction } from './wait.js';
 import type { WaitAction } from './wait.js';
+import { isValueSetAction } from './valueSets.js';
+import type { ValueSetAction } from './valueSets.js';
 
 export interface ApplyStagedAction {
   type: 'apply_staged';
@@ -29,7 +32,7 @@ export interface ClearStagedAction {
 export type StagingAction = ApplyStagedAction | ClearStagedAction;
 
 /** Every action the runtime runs: the screen IR's and its own. */
-export type RuntimeAction = Action | StagingAction | WaitAction;
+export type RuntimeAction = Action | StagingAction | WaitAction | ValueSetAction;
 
 export function isStagingAction(value: unknown): value is StagingAction {
   if (typeof value !== 'object' || value === null) return false;
@@ -50,6 +53,8 @@ export function isStagingAction(value: unknown): value is StagingAction {
 export function readNodeActions(props: Readonly<Record<string, unknown>>): RuntimeAction[] {
   const actions = props.actions;
   if (!Array.isArray(actions)) return [];
-  if (!actions.every((a) => isStagingAction(a) || isWaitAction(a) || isAction(a))) return [];
+  const known = (a: unknown) =>
+    isStagingAction(a) || isWaitAction(a) || isValueSetAction(a) || isAction(a);
+  if (!actions.every(known)) return [];
   return [...(actions as RuntimeAction[])];
 }

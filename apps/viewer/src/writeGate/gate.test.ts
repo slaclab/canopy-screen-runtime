@@ -898,6 +898,18 @@ describe('summarize', () => {
   });
 });
 
+describe('gate.said', () => {
+  it('shows a notice as done, where write results show, and sends nothing', () => {
+    const f = fakeBackend({ confirm: false });
+    const gate = createWriteGate(f.backend, ORIGIN);
+    gate.said?.('dev-4-user: 2 values saved');
+    expect(gate.getSnapshot().toasts.map((t) => [t.outcome, t.text])).toEqual([
+      ['confirmed', 'dev-4-user: 2 values saved'],
+    ]);
+    expect(f.sent).toEqual([]);
+  });
+});
+
 describe('gate.run — a wait before a write', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());

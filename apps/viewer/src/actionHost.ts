@@ -15,7 +15,13 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useHref, useLocation, useNavigate } from 'react-router-dom';
 import type { Location, NavigateFunction } from 'react-router-dom';
-import type { ActionHost, CorrelationHost, PVInfo } from '@slaclab/canopy-screen-runtime';
+import type {
+  ActionHost,
+  CorrelationHost,
+  PVInfo,
+  ValueSetStore,
+} from '@slaclab/canopy-screen-runtime';
+import { createValueSetStore } from './valueSets.js';
 import { ServicesContext } from './services.js';
 import type { Manifest, ManifestScreen } from './api.js';
 import { directoryOf, fetchManifest } from './api.js';
@@ -47,6 +53,8 @@ export interface ActionHostDeps {
   pvDetails?(pv: string): void;
   /** What the PV source states about a PV; absent without a live source. */
   pvInfo?(pv: string): PVInfo | null;
+  /** Where saved value sets are kept; absent where the host keeps none. */
+  valueSets?: ValueSetStore;
 }
 
 /** The two routes a screen renders under. */
@@ -174,6 +182,7 @@ export function createActionHost(deps: ActionHostDeps): ActionHost {
     ...(deps.correlation ? { correlation: deps.correlation } : {}),
     ...(deps.pvDetails ? { pvDetails: deps.pvDetails } : {}),
     ...(deps.pvInfo ? { pvInfo: deps.pvInfo } : {}),
+    ...(deps.valueSets ? { valueSets: deps.valueSets } : {}),
   };
 }
 
@@ -234,6 +243,8 @@ export interface PVMenuFeatures {
   correlation?: boolean;
   /** `pvDetails.url` of the config: the page about one PV, `{pv}` its name. */
   detailsUrl?: string | undefined;
+  /** `valueSets.path` of the config: where the host keeps saved value sets. */
+  valueSetsPath?: string | undefined;
 }
 
 /** The page about `pv` under `template`, or null when it is not an http(s) page. */
@@ -319,6 +330,9 @@ function routerActionHost(
         }
       : {}),
     ...(pvInfo ? { pvInfo } : {}),
+    ...(features.valueSetsPath
+      ? { valueSets: createValueSetStore(features.valueSetsPath, document.baseURI) }
+      : {}),
     close: () => {
       const workspace = tabs();
       if (workspace) {
@@ -389,10 +403,10 @@ export function useViewerActionHost(
 
   const loadManifest = useMemo(() => sharedManifestLoader(screensBaseUrl), [screensBaseUrl]);
   const pvInfo = useContext(ServicesContext)?.pvInfo;
-  const { plot = false, correlation = false, detailsUrl } = features;
+  const { plot = false, correlation = false, detailsUrl, valueSetsPath } = features;
   const menu = useMemo<PVMenuFeatures>(
-    () => ({ plot, correlation, detailsUrl }),
-    [plot, correlation, detailsUrl]
+    () => ({ plot, correlation, detailsUrl, valueSetsPath }),
+    [plot, correlation, detailsUrl, valueSetsPath]
   );
   const host = useMemo(
     () =>

@@ -140,6 +140,12 @@ export interface WriteGateService {
    * was refused before it reached the gate. Sends nothing.
    */
   refused?(text: string): void;
+  /**
+   * Show `text` where the gate shows the results of writes, as done: for
+   * something a press did that was not a write (a set of values saved).
+   * Sends nothing.
+   */
+  said?(text: string): void;
 }
 
 /**

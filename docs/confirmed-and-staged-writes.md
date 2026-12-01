@@ -7,7 +7,9 @@ icon: lucide/pencil-line
 A screen can ask the operator to confirm a write, and it can collect several
 typed values and write them together. Four things in a screen document do
 this: the node props `confirmWrites` and `stage`, and the actions
-`apply_staged` and `clear_staged`. Four more node props word the dialog:
+`apply_staged` and `clear_staged`. Three more actions shape a press:
+`wait` states a pause between two writes, and `save_values` and
+`restore_values` keep a set of values and write it back. Four more node props word the dialog:
 `confirmTitle`, `confirmText`, `confirmVerb` and `confirmKind`.
 
 None of them changes how a value reaches the control system. Every write is
@@ -296,6 +298,96 @@ as an operator's script does between its steps:
   gate, is waited where it stands in the list.
 - The screen's other multi-write runs wait their turn until the run is done,
   as behind any run.
+
+## Saving and restoring a set of values: `save_values`, `restore_values`
+
+A press can keep the present values of a set of channels, and another press
+can write them back later:
+
+```json
+[
+  {
+    "id": "save-user",
+    "type": "regular-button",
+    "geometry": { "x": 20, "y": 20, "width": 120, "height": 32 },
+    "props": {
+      "label": "Save",
+      "actions": [
+        {
+          "type": "save_values",
+          "set": "${DEV}-user",
+          "pvs": ["${DEV}:GAP:SET", "${DEV}:MODE:SET"]
+        }
+      ]
+    }
+  },
+  {
+    "id": "restore-user",
+    "type": "regular-button",
+    "geometry": { "x": 160, "y": 20, "width": 120, "height": 32 },
+    "props": {
+      "label": "Restore",
+      "confirmTitle": "Restore the saved values of ${DEV}?",
+      "actions": [
+        {
+          "type": "restore_values",
+          "set": "${DEV}-user",
+          "pvs": ["${DEV}:GAP:SET", "${DEV}:MODE:SET"]
+        }
+      ]
+    }
+  }
+]
+```
+
+- `set` is the name the values are kept under, `pvs` the channels. Macros
+  are substituted in both, so the instances of an embedded screen keep their
+  sets apart by a macro in the name.
+- **Where the set lives.** With the viewer's host, not with the screen and
+  not in the browser: it is still there when the screen is closed, and a set
+  saved on one console is what a restore on another writes. A save replaces
+  what the name held.
+- **Save** reads each channel's present value (it need not be shown on the
+  screen) and writes nothing to the machine. If one channel has no value,
+  nothing is saved and the summary names the channel.
+- **Restore** writes the saved values to the channels of its own `pvs` list,
+  in that order, as one run. It always opens the dialog, which shows each
+  channel's present value beside the saved one, and it stops at the first
+  write that is not confirmed, as an Apply does. If nothing is saved under
+  the name, or a listed channel has no saved value, nothing is written.
+- The store only holds values. A restore writes the channels the screen
+  lists and no other, whatever the stored set names.
+- In an action list a `restore_values` is a run of its own, like an
+  `apply_staged`: `write_pv` actions before it are sent first, those after it
+  afterwards, and a restore that stops or is declined holds them back.
+- A node with a `restore_values` is disabled, like every writing node, while
+  writes are not accepted.
+
+### What the host provides
+
+The viewer keeps value sets only where its `config.json` names the route:
+
+```json
+{ "valueSets": { "path": "value-sets" } }
+```
+
+Without it both actions answer "Saved values are not available here". The
+route, relative to the viewer:
+
+| Request           | Body               | Answer                                                          |
+| ----------------- | ------------------ | --------------------------------------------------------------- |
+| `GET <path>/<id>` |                    | `200` `{ "id", "name", "values", "updated"? }`; `404` when none |
+| `PUT <path>/<id>` | `{ name, values }` | the stored set: `201` when created, `200` when replaced         |
+
+- `values` maps a channel name to the number or string saved for it.
+- `<id>` matches `^[a-z0-9-]{1,64}$`; the viewer derives it from the name.
+- The stored `name` is returned unchanged: the viewer refuses a set whose
+  name is not the one it asked for.
+- A `PUT` replaces the whole set.
+- An error answers with a JSON body `{ "detail": "<one sentence>" }`, which
+  the viewer shows.
+- The host keeps one store per control target: values saved against one
+  target are never served for another.
 
 ## Dropping a scope: `clear_staged`
 

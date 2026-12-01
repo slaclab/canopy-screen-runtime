@@ -321,6 +321,15 @@ describe('loadConfig views', () => {
     );
   }
 
+  it('keeps a valueSets path, parsed as views is, and omits anything else', async () => {
+    serve({ pvMode: 'hare', valueSets: { path: 'value-sets' } });
+    expect((await loadConfig('http://h/')).valueSets).toEqual({ path: 'value-sets' });
+    for (const valueSets of [undefined, {}, { path: '' }, { path: 3 }, 'value-sets']) {
+      serve({ pvMode: 'hare', valueSets });
+      expect(await loadConfig('http://h/')).not.toHaveProperty('valueSets');
+    }
+  });
+
   it('keeps a views path', async () => {
     serve({ pvMode: 'hare', views: { path: 'views' } });
     expect((await loadConfig('http://h/')).views).toEqual({ path: 'views' });

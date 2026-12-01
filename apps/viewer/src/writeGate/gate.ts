@@ -855,6 +855,10 @@ export function createWriteGate(
     refused(text) {
       if (active) toast({ outcome: 'refused', text });
     },
+    // Something a press did that was not a write: shown as done. Sends nothing.
+    said(text) {
+      if (active) toast({ outcome: 'confirmed', text });
+    },
     writes: () => statement().state,
     subscribeWrites(listener) {
       // A heartbeat (first one seen, socket close) moves the state as much as
