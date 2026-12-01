@@ -11,6 +11,7 @@ import {
   dialogVerb,
   differenceText,
   enteredNote,
+  waitNote,
   isPulse,
   limitsText,
   nowText,
@@ -108,6 +109,13 @@ describe('the rows', () => {
     expect(enteredNote({ pv: 'A', value: 1000, entered: '1e3' })).toBe('(entered "1e3")');
     expect(enteredNote({ pv: 'A', value: 2.5, entered: ' 2.5 ' })).toBeNull();
     expect(enteredNote({ pv: 'A', value: 2.5 })).toBeNull();
+  });
+
+  it('a write that waits says how long, a write that does not says nothing', () => {
+    expect(waitNote({ pv: 'A', value: 1, waitBefore: 0.2 })).toBe('(after 0.2 s)');
+    expect(waitNote({ pv: 'A', value: 1, waitBefore: 2 })).toBe('(after 2 s)');
+    expect(waitNote({ pv: 'A', value: 1, waitBefore: 0 })).toBeNull();
+    expect(waitNote({ pv: 'A', value: 1 })).toBeNull();
   });
 
   it('the difference is signed and free of floating-point noise', () => {

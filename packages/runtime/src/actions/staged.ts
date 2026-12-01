@@ -5,10 +5,12 @@
 //
 // The screen IR's `readActions` drops a list holding a type it does not know,
 // so the renderer reads a node's actions with `readNodeActions`, which also
-// takes these two.
+// takes these two and the runtime's other own action, `wait` (wait.ts).
 
 import { isAction } from '@slaclab/canopy-screen-ir';
 import type { Action } from '@slaclab/canopy-screen-ir';
+import { isWaitAction } from './wait.js';
+import type { WaitAction } from './wait.js';
 
 export interface ApplyStagedAction {
   type: 'apply_staged';
@@ -27,7 +29,7 @@ export interface ClearStagedAction {
 export type StagingAction = ApplyStagedAction | ClearStagedAction;
 
 /** Every action the runtime runs: the screen IR's and its own. */
-export type RuntimeAction = Action | StagingAction;
+export type RuntimeAction = Action | StagingAction | WaitAction;
 
 export function isStagingAction(value: unknown): value is StagingAction {
   if (typeof value !== 'object' || value === null) return false;
@@ -42,12 +44,12 @@ export function isStagingAction(value: unknown): value is StagingAction {
 
 /**
  * A node's click actions (`props.actions`): the list when every entry is a
- * screen IR action or a staging action, else none, as the screen IR's
- * `readActions` reads a list of its own types.
+ * screen IR action or one of the runtime's own, else none, as the screen
+ * IR's `readActions` reads a list of its own types.
  */
 export function readNodeActions(props: Readonly<Record<string, unknown>>): RuntimeAction[] {
   const actions = props.actions;
   if (!Array.isArray(actions)) return [];
-  if (!actions.every((a) => isStagingAction(a) || isAction(a))) return [];
+  if (!actions.every((a) => isStagingAction(a) || isWaitAction(a) || isAction(a))) return [];
   return [...(actions as RuntimeAction[])];
 }

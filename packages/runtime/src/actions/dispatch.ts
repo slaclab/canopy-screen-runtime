@@ -28,6 +28,12 @@
 // scope, a second `apply_staged` or `clear_staged` on it does nothing and
 // skips the rest of its list.
 //
+// `wait` pauses the list for its seconds. Between two machine writes of one
+// gate run the pause is the run's: the later write carries it (`waitBefore`)
+// and the gate waits, after the earlier write resolved, under the run's one
+// dialog and one summary. Any other wait (with no gate, before a run's first
+// write or after its last) is waited here, in place.
+//
 // Order: a list runs in the order it is written. An `apply_staged` splits the
 // list's `write_pv` actions: those before it are one run, sent before the
 // staged run, and those after it are another, sent after it and held back
@@ -45,6 +51,7 @@ import type {
   WriteDialogText,
   WriteGateService,
   WriteOutcome,
+  WriteRequest,
   WriteRunOptions,
   WriteRunResult,
 } from '@slaclab/canopy-screen-widgets';
@@ -52,6 +59,7 @@ import { exactNumberText } from '@slaclab/canopy-screen-widgets';
 import { isGateBypass } from '../channels.js';
 import { substituteMacros } from '../macros.js';
 import type { RuntimeAction } from './staged.js';
+import { wait } from './wait.js';
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -327,6 +335,11 @@ async function applyStaged(scope: string, ctx: ActionContext): Promise<boolean> 
   }
 }
 
+/** The seconds of a `wait` action; 0 for any other. */
+function secondsOf(action: RuntimeAction): number {
+  return action.type === 'wait' ? action.seconds : 0;
+}
+
 /**
  * Execute `actions` in declaration order, awaiting each before the next.
  *
@@ -343,13 +356,32 @@ export async function dispatchActions(
   // The stretch each action belongs to: a new one starts after an apply_staged.
   let stretch = 0;
   const stretchOf = actions.map((a) => (a.type === 'apply_staged' ? stretch++ : stretch));
-  const machineOf = (index: number) =>
-    actions.flatMap((a, i) => {
-      if (stretchOf[i] !== stretchOf[index] || a.type !== 'write_pv') return [];
+  // The machine writes of the stretch of `index`, as one gate run, and the
+  // waits that lie between two of them: each is the run's, carried by the
+  // write after it (waits add up, to the millisecond).
+  const runOf = (index: number) => {
+    const writes: WriteRequest[] = [];
+    const inRun = new Set<number>();
+    let pending: number[] = [];
+    for (const [i, a] of actions.entries()) {
+      if (stretchOf[i] !== stretchOf[index]) continue;
+      if (a.type === 'wait') {
+        if (writes.length > 0) pending.push(i);
+        continue;
+      }
+      if (a.type !== 'write_pv') continue;
       const pv = substituteMacros(a.pvName, ctx.macros);
-      return isGateBypass(pv) ? [] : [{ pv, value: a.value }];
-    });
+      if (isGateBypass(pv)) continue;
+      const ms = pending.reduce((sum, w) => sum + Math.round(secondsOf(actions[w]!) * 1000), 0);
+      for (const w of pending) inRun.add(w);
+      pending = [];
+      writes.push(ms > 0 ? { pv, value: a.value, waitBefore: ms / 1000 } : { pv, value: a.value });
+    }
+    return { writes, inRun };
+  };
   const ran = new Set<number>();
+  // The waits a gate run has taken on: not waited again at their place.
+  const waited = new Set<number>();
   for (const [index, action] of actions.entries()) {
     switch (action.type) {
       case 'write_pv': {
@@ -360,7 +392,8 @@ export async function dispatchActions(
         }
         if (ran.has(stretchOf[index]!)) break; // already sent with its stretch's run
         ran.add(stretchOf[index]!);
-        const machine = machineOf(index);
+        const { writes: machine, inRun } = runOf(index);
+        for (const i of inRun) waited.add(i);
         const options = clickOptions(ctx);
         const result = await (
           options === undefined ? gate.run(machine) : gate.run(machine, options)
@@ -368,6 +401,9 @@ export async function dispatchActions(
         if (!completed(result, machine.length)) return;
         break;
       }
+      case 'wait':
+        if (!waited.has(index)) await wait(action.seconds);
+        break;
       case 'apply_staged': {
         if (!(await applyStaged(substituteMacros(action.scope, ctx.macros), ctx))) return;
         break;

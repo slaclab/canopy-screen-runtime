@@ -73,6 +73,7 @@ import {
   dialogVerb,
   differenceText,
   enteredNote,
+  waitNote,
   isPulse,
   limitsText,
   nowText,
@@ -295,6 +296,7 @@ function WritesTable({ writes, live }: { writes: readonly WriteRequest[]; live: 
                 <code>
                   <Written write={w} unit={unitOf(data)} />
                   {w.release ? ' (release)' : ''}
+                  {waitNote(w) === null ? '' : ` ${waitNote(w)}`}
                 </code>
               </td>
             </tr>

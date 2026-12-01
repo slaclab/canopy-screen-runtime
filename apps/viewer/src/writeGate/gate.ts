@@ -56,7 +56,11 @@
 //                 included), continuing only
 //                 after `confirmed`, `mismatch` or `unconfirmed` (a release
 //                 write: also after `unknown`), and never after a coalesced
-//                 result (it counts as not written). A `tail` is sent after the
+//                 result (it counts as not written). A write with `waitBefore`
+//                 is sent that many seconds after the write before it
+//                 resolved; the wait is part of the run (the run stays busy
+//                 and serialised through it), is skipped when the run has
+//                 stopped, and comes before the write's `check`. A `tail` is sent after the
 //                 listed writes under the same rule. One summary toast, which
 //                 leaves on its own (WRITTEN_TOAST_MS for "written", TOAST_MS
 //                 otherwise), stays while held (hovered or focused), and is one
@@ -697,6 +701,11 @@ export function createWriteGate(
     const sendOne = async (w: WriteRequest, index?: number): Promise<boolean> => {
       if (faulted) return false;
       if (prev !== null && !continuesAfter(prev, w, strict)) return false;
+      // The pause the run states before this write, then the check: what was
+      // true before the wait may not be after it.
+      if (w.waitBefore !== undefined && w.waitBefore > 0) {
+        await new Promise((resolve) => setTimeout(resolve, w.waitBefore! * 1000));
+      }
       const gone = index === undefined ? null : unsendable(check, w, index);
       if (gone !== null) {
         outcomes.push(gone);

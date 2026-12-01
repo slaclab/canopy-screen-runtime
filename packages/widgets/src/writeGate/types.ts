@@ -34,6 +34,13 @@ export interface WriteRequest {
    * pressed when the press's fate is unknown.
    */
   release?: boolean;
+  /**
+   * Seconds the gate waits before it sends this write, counted from when the
+   * write before it resolved. A write that is not sent (the run stopped) is
+   * not waited for, and the run's `check` is asked after the wait. For a
+   * press that states a pause between two of its writes.
+   */
+  waitBefore?: number;
 }
 
 /**

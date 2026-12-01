@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { readActions } from '@slaclab/canopy-screen-ir';
 import { isStagingAction, readNodeActions } from './staged.js';
+import { MAX_WAIT_SECONDS, isWaitAction } from './wait.js';
 
 describe('isStagingAction', () => {
   it('takes apply_staged and clear_staged with a non-empty scope', () => {
@@ -24,6 +25,33 @@ describe('isStagingAction', () => {
       { type: 'stage', scope: 'view' },
     ]) {
       expect(isStagingAction(value)).toBe(false);
+    }
+  });
+});
+
+describe('isWaitAction', () => {
+  it('takes a wait of a positive number of seconds, up to the longest allowed', () => {
+    expect(isWaitAction({ type: 'wait', seconds: 0.2 })).toBe(true);
+    expect(isWaitAction({ type: 'wait', seconds: MAX_WAIT_SECONDS, description: 'settle' })).toBe(
+      true
+    );
+  });
+
+  it('refuses anything else', () => {
+    for (const value of [
+      null,
+      'wait',
+      { type: 'wait' },
+      { type: 'wait', seconds: 0 },
+      { type: 'wait', seconds: -1 },
+      { type: 'wait', seconds: Number.NaN },
+      { type: 'wait', seconds: Number.POSITIVE_INFINITY },
+      { type: 'wait', seconds: MAX_WAIT_SECONDS + 1 },
+      { type: 'wait', seconds: '0.2' },
+      { type: 'wait', seconds: 0.2, description: 3 },
+      { type: 'delay', seconds: 0.2 },
+    ]) {
+      expect(isWaitAction(value), JSON.stringify(value)).toBe(false);
     }
   });
 });
@@ -59,6 +87,27 @@ describe('readNodeActions', () => {
   it('reads no action from a list with a malformed staging action', () => {
     expect(
       readNodeActions({ actions: [{ type: 'close_display' }, { type: 'apply_staged' }] })
+    ).toEqual([]);
+  });
+
+  it('takes a wait between writes', () => {
+    const actions = [
+      { type: 'write_pv', pvName: 'A', value: 0 },
+      { type: 'wait', seconds: 0.2 },
+      { type: 'write_pv', pvName: 'B', value: 1 },
+    ];
+    expect(readNodeActions({ actions })).toEqual(actions);
+  });
+
+  it('reads no action from a list with a malformed wait: a press never runs without its wait', () => {
+    expect(
+      readNodeActions({
+        actions: [
+          { type: 'write_pv', pvName: 'A', value: 0 },
+          { type: 'wait', seconds: 'a moment' },
+          { type: 'write_pv', pvName: 'B', value: 1 },
+        ],
+      })
     ).toEqual([]);
   });
 });

@@ -76,6 +76,12 @@ export function enteredNote(w: WriteRequest): string | null {
   return `(entered ${JSON.stringify(entered)})`;
 }
 
+/** The pause a run states before a write, for the dialog; null for a write sent at once. */
+export function waitNote(w: WriteRequest): string | null {
+  if (w.waitBefore === undefined || !(w.waitBefore > 0)) return null;
+  return `(after ${formatValue(w.waitBefore)} s)`;
+}
+
 /**
  * What a channel holds now, as text; `known` is false when it has no live
  * value, and the text then says so plainly.
