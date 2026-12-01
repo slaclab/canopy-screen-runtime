@@ -20,10 +20,18 @@ import type { RenderProfile } from '../renderMode.js';
 import type { WidgetProps } from '../types.js';
 import { useFitText } from '../shared/useFitText.js';
 import { useResolveAsset } from '../assets.js';
-import { useGatedWrite } from '../writeGate/useGatedWrite.js';
+import { gatedWriteOptions, isLocalChannel, useGatedWrite } from '../writeGate/useGatedWrite.js';
+import {
+  exactNumberText,
+  hasStage,
+  nudgedExactly,
+  stageScope,
+  stagedText as textOfStaged,
+  useStaged,
+} from '../staging/staging.js';
 import { parseNumericEntry } from './numericEntry.js';
 import { hostInertReason, ownInertReason, useInert, useInertOnInner } from '../writeGate/inert.js';
-import { displayText, entryText } from './pvText.js';
+import { displayText, entryText, widgetPrecision } from './pvText.js';
 
 /**
  * A 50%-alpha glow of `color`. A literal hex keeps the absolute path: an existing hex
@@ -240,6 +248,15 @@ export function CarbonPVTextDisplay({ layout, props, isSelected }: WidgetRendere
 }
 
 /** PVTextInput — Carbon TextInput bound to PV */
+/** Why an entry whose `stage` names no scope is inert. */
+const STAGE_UNUSABLE = 'this entry stages its value, and its stage names no scope';
+/** The hover of an entry whose staged value disagrees with another for its channel. */
+const STAGED_CONFLICT = 'another entry stages a different value for this channel';
+/** Why an entry is locked while a run writes its staged value. */
+const STAGED_BEING_WRITTEN = 'its staged value is being written';
+/** Why an entry with a `stage` scope and no staging store is inert. */
+const STAGING_UNAVAILABLE = 'this entry stages its value, and staging is not available here';
+
 export function CarbonPVTextInput({
   id,
   layout,
@@ -253,8 +270,31 @@ export function CarbonPVTextInput({
   // with the arrow keys is written by Enter alone, never by leaving the field.
   const [edit, setEdit] = useState<{ text: string; typed: boolean } | null>(null);
   const draft = edit?.text ?? null;
-  const gated = useGatedWrite(pv);
-  const inert = useInert(ownInertReason(gated, pv.address));
+  const gated = useGatedWrite(pv, gatedWriteOptions(props));
+  // An entry with a `stage` scope writes nothing itself: Enter keeps the value
+  // in the screen's staging store, the field shows the value that will be
+  // sent (marked) in place of the live one, and an `apply_staged` action
+  // writes the scope through the gate. Where nothing provides a store the
+  // entry is inert: it never falls back to writing. A local channel is not a
+  // machine write and ignores `stage`.
+  // So is an entry whose `stage` names no scope (empty after macro
+  // substitution, not a string). While a run writes the scope, an entry
+  // holding a staged value is locked: no edit, no Escape.
+  const stages = pv.address !== '' && !isLocalChannel(pv.address) && hasStage(props);
+  const scope = stages ? stageScope(props) : null;
+  const { store: staging, staged, locked, conflict } = useStaged(scope, pv.address);
+  const inert = useInert(
+    ownInertReason(gated, pv.address) ??
+      (stages && scope === null
+        ? STAGE_UNUSABLE
+        : stages && staging === null
+          ? STAGING_UNAVAILABLE
+          : locked
+            ? STAGED_BEING_WRITTEN
+            : null)
+  );
+  const precision = widgetPrecision(props) ?? (pv.precision > 0 ? pv.precision : undefined);
+  const stagedText = staged === undefined ? null : textOfStaged(staged, precision);
   const alarm = readoutAlarm(pv, props, profile, styleProp(props.foregroundColor));
   // IR text/field colours and font on the Carbon input itself (inline beats
   // the .cds--text-input rules); absent props keep Carbon's field.
@@ -285,16 +325,24 @@ export function CarbonPVTextInput({
       setEdit(null);
       return;
     }
+    let value: number | string;
+    let entered: string | undefined;
     if (numeric) {
       const parsed = parseNumericEntry(draft);
       if (!parsed.ok) return; // The field keeps the draft and says why.
-      void gated.write(parsed.value, { entered: draft });
+      value = parsed.value;
+      entered = draft;
     } else {
       const numVal = parseFloat(draft);
-      void gated.write(isNaN(numVal) ? draft : numVal);
+      value = isNaN(numVal) ? draft : numVal;
     }
+    if (stages) {
+      // Staged or nothing: an entry that stages never writes.
+      if (scope !== null) staging?.set(scope, { pv: pv.address, value, entered: draft });
+    } else if (entered === undefined) void gated.write(value);
+    else void gated.write(value, { entered });
     setEdit(null);
-  }, [draft, numeric, pv.connected, gated, inert.inert]);
+  }, [draft, numeric, pv.connected, pv.address, gated, inert.inert, staging, scope, stages]);
 
   const handleBlur = useCallback(() => {
     // Leaving the field with a draft it cannot write drops the draft, as Escape
@@ -307,34 +355,55 @@ export function CarbonPVTextInput({
   // (Shift: ten units). Only the draft changes: Enter writes it.
   const nudge = useCallback(
     (direction: 1 | -1, coarse: boolean) => {
-      const shown = draft ?? entryText(pv, props);
+      const shown = draft ?? stagedText ?? entryText(pv, props);
       const parsed = parseNumericEntry(shown);
       if (!parsed.ok) return;
+      // A staged value too long for plain decimals is shown with an exponent:
+      // it steps by the widget's or the channel's precision, and the result
+      // is shown exactly, as every staged value is.
+      if (draft === null && stagedText !== null && /e/i.test(shown)) {
+        // No step that is not a sensible nudge of the value: no jump.
+        const step = 10 ** -(precision ?? 0) * (coarse ? 10 : 1);
+        const next = nudgedExactly(parsed.value, direction * step);
+        if (next === null) return;
+        const text = exactNumberText(next, precision ?? 0);
+        setEdit((prev) => ({ text, typed: prev?.typed ?? false }));
+        return;
+      }
       const dot = shown.indexOf('.');
       const decimals = dot === -1 ? 0 : shown.length - dot - 1;
       const step = 10 ** -decimals * (coarse ? 10 : 1);
       const text = (parsed.value + direction * step).toFixed(decimals);
       setEdit((prev) => ({ text, typed: prev?.typed ?? false }));
     },
-    [draft, pv, props]
+    [draft, stagedText, precision, pv, props]
   );
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if (e.key === 'Enter') commit();
-      if (e.key === 'Escape') setEdit(null);
+      if (e.key === 'Escape') {
+        // Escape drops the text being entered; with none, the staged value
+        // of this screen instance. Not while a run is writing it.
+        if (edit === null && staging !== null && scope !== null && !inert.inert) {
+          staging.drop(scope, pv.address);
+        }
+        setEdit(null);
+      }
       if (numeric && !inert.inert && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
         e.preventDefault();
         nudge(e.key === 'ArrowUp' ? 1 : -1, e.shiftKey);
       }
     },
-    [commit, numeric, inert.inert, nudge]
+    [commit, numeric, inert.inert, nudge, edit, staging, scope, pv.address]
   );
 
   const className = [
     'carbon-pv-input',
     isSelected ? 'carbon-pv-input--selected' : '',
     rejected !== null ? 'carbon-pv-input--invalid' : '',
+    staged !== undefined ? 'carbon-pv-input--staged' : '',
+    conflict ? 'carbon-pv-input--conflict' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -343,6 +412,10 @@ export function CarbonPVTextInput({
     <div
       className={className}
       style={{ width: layout.width, height: layout.height, ...alarm.frame }}
+      data-staged={staged !== undefined ? 'true' : undefined}
+      aria-busy={locked ? 'true' : undefined}
+      data-staged-conflict={conflict ? 'true' : undefined}
+      {...(conflict && !inert.inert ? { title: STAGED_CONFLICT } : {})}
       {...inert.hover}
     >
       <TextInput
@@ -353,7 +426,9 @@ export function CarbonPVTextInput({
         invalid={rejected !== null}
         invalidText={rejected ?? ''}
         size="sm"
-        value={draft ?? (pv.connected ? entryText(pv, props) : alarm.blank ? '' : '---')}
+        value={
+          draft ?? stagedText ?? (pv.connected ? entryText(pv, props) : alarm.blank ? '' : '---')
+        }
         onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
           if (!inert.inert) setEdit({ text: e.target.value, typed: true });
         }}
@@ -424,7 +499,7 @@ export function CarbonPVButton({ layout, props, isEditing }: WidgetRendererProps
   };
   const pressValue = writeValue(props.pressValue);
   const releaseValue = writeValue(props.releaseValue);
-  const gated = useGatedWrite(controlPV);
+  const gated = useGatedWrite(controlPV, gatedWriteOptions(props));
   // Inert for its own control write, or for the actions its host runs on a click.
   const inert = useInert(ownInertReason(gated, controlPV.address) ?? hostInertReason(props));
 
@@ -568,7 +643,7 @@ export function CarbonPVSlider({ id, layout, props, isSelected, isEditing }: Wid
   const min = (props.minValue as number) ?? pv.lowerLimit ?? 0;
   const max = (props.maxValue as number) ?? pv.upperLimit ?? 100;
   const value = pv.connected ? (typeof pv.value === 'number' ? pv.value : 0) : 0;
-  const gated = useGatedWrite(pv);
+  const gated = useGatedWrite(pv, gatedWriteOptions(props));
   const inert = useInert(ownInertReason(gated, pv.address));
 
   // The value under the user's hand while dragging or stepping; null when the
@@ -657,7 +732,7 @@ export function CarbonPVSlider({ id, layout, props, isSelected, isEditing }: Wid
 export function CarbonPVToggle({ id, layout, props, isEditing }: WidgetRendererProps) {
   const pv = usePV(props.pvName as string | undefined);
   const isOn = pv.connected && (typeof pv.value === 'number' ? pv.value !== 0 : Boolean(pv.value));
-  const gated = useGatedWrite(pv);
+  const gated = useGatedWrite(pv, gatedWriteOptions(props));
   const inert = useInert(ownInertReason(gated, pv.address));
 
   const handleToggle = useCallback(
@@ -839,7 +914,7 @@ export function CarbonPVLed({ layout, props, isEditing }: WidgetRendererProps) {
 export function CarbonPVDropdown({ id, layout, props, isEditing }: WidgetRendererProps) {
   const pv = usePV(props.pvName as string | undefined);
   const items = (props.customItems as string[]) ?? ['Option 1', 'Option 2', 'Option 3'];
-  const gated = useGatedWrite(pv);
+  const gated = useGatedWrite(pv, gatedWriteOptions(props));
   const inert = useInert(ownInertReason(gated, pv.address));
   // Carbon's Dropdown keeps its own description and title on its field button.
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -902,7 +977,7 @@ export function CarbonPVRadioGroup({ id, layout, props, isEditing }: WidgetRende
     }
   }
 
-  const gated = useGatedWrite(pv);
+  const gated = useGatedWrite(pv, gatedWriteOptions(props));
   const inert = useInert(ownInertReason(gated, pv.address));
   const handleChange = useCallback(
     (selection: string | number | undefined) => {
@@ -964,7 +1039,7 @@ export function CarbonPVCheckbox({ id, layout, props, isEditing }: WidgetRendere
   const nostate = noState(props.pvName, pv, isEditing);
   const isChecked =
     pv.connected && (typeof pv.value === 'number' ? pv.value !== 0 : Boolean(pv.value));
-  const gated = useGatedWrite(pv);
+  const gated = useGatedWrite(pv, gatedWriteOptions(props));
   const inert = useInert(ownInertReason(gated, pv.address));
 
   const handleChange = useCallback(

@@ -5,10 +5,32 @@
 // be exercised without a browser or a running viewer.
 //
 // Machine writes of one click go through the provided write gate as one run
-// (at most one confirmation dialog, one summary toast); a decline or a run
-// that stopped skips the rest of the action list. Every write that does not
-// go through the gate (a local channel, or any write with no gate) goes
-// through one call, `dispatchLocalWrite`: it is the only put in this module.
+// (at most one confirmation dialog, one summary toast; a node that sets
+// `confirmWrites` asks for the dialog whatever the gate's own rule); a decline
+// or a run that stopped skips the rest of the action list. Every write that
+// does not go through the gate (a local channel, or any write with no gate)
+// goes through one call, `dispatchLocalWrite`: it is the only put in this
+// module.
+//
+// `apply_staged` writes the values staged in its scope, in the node's screen
+// instance and the instances embedded below it, as one gate run of its own, in
+// the order they were staged. The run stops at the first write that is not
+// confirmed, a readback mismatch and an unconfirmed write included: what was
+// sent stays sent, the values after it are not sent, and the summary names the
+// channel it stopped at and says whether its value was sent. Before each
+// write, and when the dialog is confirmed, the run checks that the value is
+// still staged, unchanged, for an entry on screen; one that is not stops the
+// run ("no longer on screen"). A channel staged more than once under one
+// Apply is written once when the values agree; when they differ nothing is
+// written, the entries are marked and the refusal names channel and values. A value leaves the staging store only when its write was
+// confirmed. `clear_staged` drops a scope unwritten. While a run writes a
+// scope, a second `apply_staged` or `clear_staged` on it does nothing and
+// skips the rest of its list.
+//
+// Order: a list runs in the order it is written. An `apply_staged` splits the
+// list's `write_pv` actions: those before it are one run, sent before the
+// staged run, and those after it are another, sent after it and held back
+// when it stops. A list with no `apply_staged` is one run, as it always was.
 //
 // `open_webpage` and `open_display` only open http(s) or relative URLs; any
 // other scheme (`javascript:`, `data:`, ...) and protocol-relative `//host`
@@ -17,12 +39,17 @@
 
 import type { Action, MacroValues } from '@slaclab/canopy-screen-ir';
 import type {
+  StagedValue,
+  StagingStore,
   WriteGateService,
   WriteOutcome,
+  WriteRunOptions,
   WriteRunResult,
 } from '@slaclab/canopy-screen-widgets';
+import { exactNumberText } from '@slaclab/canopy-screen-widgets';
 import { isGateBypass } from '../channels.js';
 import { substituteMacros } from '../macros.js';
+import type { RuntimeAction } from './staged.js';
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -57,6 +84,17 @@ export interface ActionContext {
    * straight through `pvService` (mock and fixture mode, the builder).
    */
   readonly gate?: WriteGateService | null;
+  /**
+   * The node asks for the confirmation dialog before its click's machine
+   * writes (its `confirmWrites` prop). Read only with a gate; it adds a
+   * dialog and never removes the gate's own.
+   */
+  readonly confirm?: boolean;
+  /**
+   * The screen's staged values, read by `apply_staged` and `clear_staged`;
+   * with none, both do nothing.
+   */
+  readonly staging?: StagingStore | null;
 }
 
 // Action kinds the runtime refuses to run; each is warned about once.
@@ -151,28 +189,119 @@ function completed(result: WriteRunResult, n: number): boolean {
   );
 }
 
+/** The gate run of an `apply_staged`: strict, and naming where it stopped. */
+function applyOptions(ctx: ActionContext): WriteRunOptions {
+  const options: WriteRunOptions = { nameStopped: true, stopUnlessConfirmed: true };
+  return ctx.confirm === true ? { ...options, confirm: true } : options;
+}
+
+/** A staged value as a message shows it: a number exactly, text in quotes. */
+function exactValueText(value: StagedValue['value']): string {
+  return typeof value === 'number' ? exactNumberText(value) : JSON.stringify(value);
+}
+
+/** Why a staged value is not sent any more. */
+const NO_LONGER_ON_SCREEN = 'no longer on screen';
+
+/**
+ * Write the values staged in `scope`. False when the rest of the action list
+ * must not run: the scope is being written already, a channel is staged with
+ * two values, the dialog was declined, or the run stopped before every value
+ * was confirmed.
+ */
+async function applyStaged(scope: string, ctx: ActionContext): Promise<boolean> {
+  const staging = ctx.staging ?? null;
+  if (staging === null) return true;
+  if (staging.busy(scope)) return false;
+  const staged = staging.list(scope);
+  if (staged.length === 0) return true;
+  // One write per channel: instances below may stage the same channel.
+  const groups = new Map<string, StagedValue[]>();
+  for (const s of staged) {
+    const group = groups.get(s.pv);
+    if (group === undefined) groups.set(s.pv, [s]);
+    else group.push(s);
+  }
+  // A channel staged with two values is not written, and nothing else is:
+  // the entries are marked where they sit, and the refusal is shown where
+  // write results are (the gate), else by the host.
+  const conflicts = [...groups.values()].filter((g) => g.some((s) => s.value !== g[0]!.value));
+  if (conflicts.length > 0) {
+    for (const group of conflicts) staging.conflict(scope, group[0]!.pv);
+    const first = conflicts[0]!;
+    const values = [...new Set(first.map((s) => exactValueText(s.value)))].join(' and ');
+    const text = `${first[0]!.pv}: staged with different values (${values}); nothing written`;
+    if (ctx.gate?.refused !== undefined) ctx.gate.refused(text);
+    else ctx.showError(text);
+    return false;
+  }
+  const writes = [...groups.values()];
+  const held = (group: readonly StagedValue[]) => group.every((s) => staging.holds(scope, s));
+  const gate = ctx.gate ?? null;
+  const end = staging.begin(scope);
+  try {
+    if (gate === null) {
+      for (const group of writes) {
+        if (!held(group)) return false;
+        const s = group[0]!;
+        await dispatchLocalWrite(
+          ctx,
+          s.pv,
+          typeof s.value === 'boolean' ? Number(s.value) : s.value
+        );
+        for (const each of group) staging.clear(scope, each.pv, each);
+      }
+      return true;
+    }
+    const result = await gate
+      .run(
+        writes.map(([s]) =>
+          s!.entered === undefined
+            ? { pv: s!.pv, value: s!.value }
+            : { pv: s!.pv, value: s!.value, entered: s!.entered }
+        ),
+        {
+          ...applyOptions(ctx),
+          check: (_write, index) => (held(writes[index] ?? []) ? null : NO_LONGER_ON_SCREEN),
+        }
+      )
+      .catch((): WriteRunResult => []);
+    if (result === 'declined') return false;
+    const confirmed = (o: WriteOutcome | undefined) =>
+      o !== undefined && !o.coalesced && o.outcome === 'confirmed';
+    writes.forEach((group, i) => {
+      if (confirmed(result[i])) for (const s of group) staging.clear(scope, s.pv, s);
+    });
+    return result.length === writes.length && result.every(confirmed);
+  } finally {
+    end();
+  }
+}
+
 /**
  * Execute `actions` in declaration order, awaiting each before the next.
  *
- * With a gate, the list's machine `write_pv` actions run as ONE gate run, at
+ * With a gate, the machine `write_pv` actions of a stretch of the list (the
+ * whole list, or the part between two `apply_staged`) run as ONE gate run, at
  * the position of the first of them; after a decline, or a run that stopped
  * before writing them all, the rest of the list is skipped.
  */
 export async function dispatchActions(
-  actions: readonly Action[],
+  actions: readonly RuntimeAction[],
   ctx: ActionContext
 ): Promise<void> {
   const gate = ctx.gate ?? null;
-  const machine =
-    gate === null
-      ? []
-      : actions.flatMap((a) => {
-          if (a.type !== 'write_pv') return [];
-          const pv = substituteMacros(a.pvName, ctx.macros);
-          return isGateBypass(pv) ? [] : [{ pv, value: a.value }];
-        });
-  let ran = false;
-  for (const action of actions) {
+  // The stretch each action belongs to: a new one starts after an apply_staged.
+  let stretch = 0;
+  const stretchOf = actions.map((a) => (a.type === 'apply_staged' ? stretch++ : stretch));
+  const machineOf = (index: number) =>
+    actions.flatMap((a, i) => {
+      if (stretchOf[i] !== stretchOf[index] || a.type !== 'write_pv') return [];
+      const pv = substituteMacros(a.pvName, ctx.macros);
+      return isGateBypass(pv) ? [] : [{ pv, value: a.value }];
+    });
+  const ran = new Set<number>();
+  for (const [index, action] of actions.entries()) {
     switch (action.type) {
       case 'write_pv': {
         const pv = substituteMacros(action.pvName, ctx.macros);
@@ -180,10 +309,23 @@ export async function dispatchActions(
           await dispatchLocalWrite(ctx, pv, action.value);
           break;
         }
-        if (ran) break; // already sent with the click's run
-        ran = true;
-        const result = await gate.run(machine).catch((): WriteRunResult => []);
+        if (ran.has(stretchOf[index]!)) break; // already sent with its stretch's run
+        ran.add(stretchOf[index]!);
+        const machine = machineOf(index);
+        const result = await (
+          ctx.confirm === true ? gate.run(machine, { confirm: true }) : gate.run(machine)
+        ).catch((): WriteRunResult => []);
         if (!completed(result, machine.length)) return;
+        break;
+      }
+      case 'apply_staged': {
+        if (!(await applyStaged(substituteMacros(action.scope, ctx.macros), ctx))) return;
+        break;
+      }
+      case 'clear_staged': {
+        const scope = substituteMacros(action.scope, ctx.macros);
+        if (ctx.staging?.busy(scope)) return;
+        ctx.staging?.clearScope(scope);
         break;
       }
       case 'open_display':

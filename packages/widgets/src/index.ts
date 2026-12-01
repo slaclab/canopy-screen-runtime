@@ -53,8 +53,23 @@ export { AssetResolverContext, useResolveAsset } from './assets.js';
 export type { ResolveAsset } from './assets.js';
 
 export { WriteGate, useWriteGate } from './writeGate/WriteGate.js';
-export { useGatedWrite } from './writeGate/useGatedWrite.js';
+export {
+  CONFIRM_WRITES_PROP,
+  asksToConfirm,
+  gatedWriteOptions,
+  useGatedWrite,
+} from './writeGate/useGatedWrite.js';
 export { allConfirmed } from './writeGate/types.js';
+export {
+  STAGE_PROP,
+  Staging,
+  createStagingStore,
+  exactNumberText,
+  hasStage,
+  stageScope,
+  stagedText,
+} from './staging/staging.js';
+export type { StagedValue, StagingStore } from './staging/staging.js';
 export { WRITES_INERT_PROP } from './writeGate/inert.js';
 export type {
   WriteValue,
@@ -65,7 +80,12 @@ export type {
   WriteRunResult,
   WriteGateService,
 } from './writeGate/types.js';
-export type { WritableHandle, GatedWrite, GatedWriteResult } from './writeGate/useGatedWrite.js';
+export type {
+  WritableHandle,
+  GatedWrite,
+  GatedWriteOptions,
+  GatedWriteResult,
+} from './writeGate/useGatedWrite.js';
 
 export { widgetRegistry } from './registry/WidgetRegistry.js';
 export type {
