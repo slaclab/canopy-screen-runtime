@@ -32,7 +32,14 @@ interface Traffic {
   fixtureFetches: number;
 }
 
-/** Record all traffic, and serve the synthetic snapshot at `__fixture/<KEY>.json`. */
+/**
+ * Record all traffic, serve the synthetic snapshot at `__fixture/<KEY>.json`,
+ * and set config.json's `renderMode` to carbon: that profile words a severity
+ * (a pill) and a disconnected channel ('---'), which is what these specs read.
+ * The default profile, edm, shows both without text (a colour on
+ * alarm-sensitive content, an empty outlined box). `?render=` would not do:
+ * the workspace at /embed/ keeps only a tab's macros in its URL.
+ */
 async function fixturePage(page: Page): Promise<Traffic> {
   const traffic: Traffic = { requests: [], failures: [], websockets: [], fixtureFetches: 0 };
   page.on('request', (request) => traffic.requests.push(request.url()));
@@ -46,6 +53,11 @@ async function fixturePage(page: Page): Promise<Traffic> {
   await page.route(`**${PREFIX}__fixture/${KEY}.json`, (route) => {
     traffic.fixtureFetches += 1;
     return route.fulfill({ json: SNAPSHOT });
+  });
+  await page.route(`**${PREFIX}config.json`, async (route) => {
+    const response = await route.fetch();
+    const config = (await response.json()) as Record<string, unknown>;
+    return route.fulfill({ response, json: { ...config, renderMode: 'carbon' } });
   });
   return traffic;
 }

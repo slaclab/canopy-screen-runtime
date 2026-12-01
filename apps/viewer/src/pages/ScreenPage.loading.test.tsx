@@ -93,6 +93,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   services.pv.disconnect();
   vi.unstubAllGlobals();
@@ -141,6 +142,10 @@ async function answerPanel(index: number, response: Response): Promise<void> {
 
 describe('ScreenPage loading bar', () => {
   it('runs on the pane, above the content, until the screen has settled', async () => {
+    // The screen settles on a timer (EMBED_QUIET_MS after it has rendered).
+    // The timers are held, so "rendered, not yet settled" is a state this
+    // test stops in, not an interval it has to be quick enough to catch.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const p = probe();
     const view = render(page('r1', p));
     const region = screen.getByRole('status');
@@ -152,12 +157,18 @@ describe('ScreenPage loading bar', () => {
     expect(region.nextElementSibling).toBe(column.querySelector('main'));
 
     await answerPanel(0, json(doc('panel', LABEL('first'))));
-    expect(await screen.findByText('first')).toBeTruthy();
+    // Each check moves the held clock on by its interval: less than the quiet
+    // time, so the screen cannot settle while this waits for it to render.
+    await vi.waitFor(() => expect(screen.getByText('first')).toBeTruthy(), {
+      interval: EMBED_QUIET_MS / 5,
+    });
     // Rendered, not yet settled: the bar is still up.
     expect(p.onReady).not.toHaveBeenCalled();
     expect(bar()).not.toBeNull();
 
-    await vi.waitFor(() => expect(p.onReady).toHaveBeenCalledTimes(1));
+    // The quiet time passes.
+    await act(async () => void vi.advanceTimersByTime(EMBED_QUIET_MS));
+    expect(p.onReady).toHaveBeenCalledTimes(1);
     expect(bar()).toBeNull();
     expect(screen.queryByRole('status')).toBeNull();
     expect(screen.getByText('first')).toBeTruthy();
