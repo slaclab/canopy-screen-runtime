@@ -84,6 +84,8 @@ export type {
   WriteRequest,
   WriteDialogText,
   WriteRunOptions,
+  PlanRequest,
+  PlanResult,
   WriteRunResult,
   WriteGateService,
 } from './writeGate/types.js';

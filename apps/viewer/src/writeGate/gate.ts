@@ -65,6 +65,16 @@
 //                 leaves on its own (WRITTEN_TOAST_MS for "written", TOAST_MS
 //                 otherwise), stays while held (hovered or focused), and is one
 //                 of at most TOAST_CAP: a newer one drops the oldest.
+//   queuePlan     a press that asks the plan queue to take a plan (present only
+//                 over a backend with a plan queue). It goes the way of a
+//                 run that writes: refused while writes() is inert or the
+//                 guard is armed, the same dialog rule and the same slot (the
+//                 dialog state carries the plan in place of writes), the
+//                 same reasons to close an open dialog unsent, and the
+//                 captured binding handed on with the request. The queue
+//                 answers whether it took the plan; one toast says so
+//                 ("queued: <plan>", or the queue's reason). A queue that
+//                 does not answer leaves it unknown, and the toast says that.
 //   dialogs       one slot per gate: further runs queue FIFO, never stacked.
 //                 The dialog state carries what the view words it with: the
 //                 target's name, its kind and notice where the backend states
@@ -101,6 +111,8 @@ import type {
   WriteDialogText,
   WriteGateService,
   WriteOutcome,
+  PlanRequest,
+  PlanResult,
   WriteOutcomeKind,
   WriteRequest,
   WriteRunOptions,
@@ -148,6 +160,28 @@ export interface WriteBackend {
   writes?(): WritesStatement;
   /** Statement changes (a new statement, a close clearing it). Returns an unsubscribe. */
   onWrites?(listener: () => void): () => void;
+  /**
+   * Ask the plan queue to take `request`; absent where there is no plan
+   * queue. Resolves to whether the queue took it, with its reason when it
+   * did not; a rejection reads as "not known".
+   */
+  queuePlan?(request: PlanRequest, options: PlanSubmitOptions): Promise<PlanAnswer>;
+}
+
+/** What travels with a plan request: where it came from and what it was confirmed against. */
+export interface PlanSubmitOptions {
+  origin: PVWriteOrigin;
+  /** The control target the operator saw when the press was accepted. */
+  binding: string | null;
+  /** Present and true after a confirmed dialog. */
+  confirmed?: true;
+}
+
+/** The plan queue's answer to a request. */
+export interface PlanAnswer {
+  queued: boolean;
+  /** The queue's own words: why not, or what it queued. */
+  detail: string;
 }
 
 /**
@@ -184,6 +218,8 @@ export function statedLimits(
 export interface WriteDialogState {
   readonly id: number;
   readonly writes: readonly WriteRequest[];
+  /** The plan the dialog asks about, with no writes; null for a run of writes. */
+  readonly plan: PlanRequest | null;
   /** The target's name, or null where it has none. */
   readonly machine: string | null;
   /** The target's kind, or null where only its name is known. */
@@ -341,6 +377,7 @@ type DialogAnswer =
 
 interface QueuedDialog {
   writes: readonly WriteRequest[];
+  plan: PlanRequest | null;
   say: WriteDialogText | null;
   resolve(answer: DialogAnswer): void;
 }
@@ -609,6 +646,7 @@ export function createWriteGate(
       dialog: {
         id: d.id,
         writes: d.writes,
+        plan: d.plan,
         machine: backend.machineLabel(),
         targetKind: backend.targetKind?.() ?? null,
         targetNotice: backend.targetNotice?.() ?? null,
@@ -619,10 +657,11 @@ export function createWriteGate(
 
   function askFirst(
     writes: readonly WriteRequest[],
-    say: WriteDialogText | null
+    say: WriteDialogText | null,
+    plan: PlanRequest | null = null
   ): Promise<DialogAnswer> {
     return new Promise((resolve) => {
-      queue.push({ writes, say, resolve });
+      queue.push({ writes, plan, say, resolve });
       pump();
     });
   }
@@ -844,8 +883,78 @@ export function createWriteGate(
     }
   }
 
+  /** A plan request that queued nothing: its one toast and its result. */
+  function unqueued(o: WriteOutcome): PlanResult {
+    toast(summarize([o], 1));
+    return 'refused';
+  }
+
+  async function queuePlan(
+    submit: NonNullable<WriteBackend['queuePlan']>,
+    request: PlanRequest,
+    options?: Pick<WriteRunOptions, 'confirm' | 'dialog'>
+  ): Promise<PlanResult> {
+    if (!active) return 'declined';
+    if (guard.isArmed()) {
+      toast({ outcome: 'guarded', text: GUARD_NOTICE });
+      return 'declined';
+    }
+    const { refusal } = statement();
+    if (refusal !== null) return unqueued(refusal);
+    const dialog = asks() || options?.confirm === true;
+    hold(1);
+    try {
+      let binding: string | null;
+      if (dialog) {
+        const answer = await askFirst([], options?.dialog ?? null, request);
+        if (answer.kind === 'declined' || answer.kind === 'dropped') return 'declined';
+        if (answer.kind === 'inert') return unqueued(answer.outcome);
+        if (answer.kind === 'target_changed') {
+          return unqueued(localOutcome(clientOutcome('target-changed')));
+        }
+        // Closed with its socket: the toast is the deferred one, as for a run.
+        if (answer.kind === 'closed') return 'refused';
+        binding = answer.binding;
+      } else {
+        const hb = ready();
+        if (hb === null) return unqueued(localOutcome(clientOutcome('target-changed')));
+        binding = hb.binding;
+      }
+      const sent: PlanSubmitOptions = { origin: { ...origin }, binding };
+      if (dialog) sent.confirmed = true;
+      let answer: PlanAnswer;
+      try {
+        answer = await submit(request, sent);
+      } catch {
+        toast({
+          outcome: 'unknown',
+          text: `${request.plan}: the plan queue did not answer; it is not known whether it was queued`,
+        });
+        return 'refused';
+      }
+      toast(
+        answer.queued
+          ? { outcome: 'confirmed', text: `queued: ${request.plan}` }
+          : { outcome: 'refused', text: `${request.plan}: not queued; ${answer.detail}` }
+      );
+      return answer.queued ? 'queued' : 'refused';
+    } finally {
+      hold(-1);
+    }
+  }
+
+  const submitPlan = backend.queuePlan?.bind(backend);
+
   return {
     confirmWrites: asks,
+    ...(submitPlan === undefined
+      ? {}
+      : {
+          queuePlan: (
+            request: PlanRequest,
+            options?: Pick<WriteRunOptions, 'confirm' | 'dialog'>
+          ) => queuePlan(submitPlan, request, options).catch((): PlanResult => 'refused'),
+        }),
     run: (writes, options) =>
       run(writes, options).catch((): WriteRunResult => {
         // run() never rejects: a fault in the backend is nothing known written.

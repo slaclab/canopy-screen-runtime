@@ -11,6 +11,9 @@ import {
   dialogVerb,
   differenceText,
   enteredNote,
+  planArgumentText,
+  planTitle,
+  planVerb,
   waitNote,
   isPulse,
   limitsText,
@@ -109,6 +112,18 @@ describe('the rows', () => {
     expect(enteredNote({ pv: 'A', value: 1000, entered: '1e3' })).toBe('(entered "1e3")');
     expect(enteredNote({ pv: 'A', value: 2.5, entered: ' 2.5 ' })).toBeNull();
     expect(enteredNote({ pv: 'A', value: 2.5 })).toBeNull();
+  });
+
+  it('words a plan dialog from the plan unless the screen words it', () => {
+    expect(planTitle('set_mode', null)).toBe('Queue the plan set_mode?');
+    expect(planTitle('set_mode', { label: 'User mode' })).toBe('Queue the plan set_mode?');
+    expect(planTitle('set_mode', { title: 'Load the user mode?' })).toBe('Load the user mode?');
+    expect(planVerb(null)).toBe('Queue');
+    expect(planVerb({ verb: 'Load' })).toBe('Load');
+    expect(planArgumentText('user')).toBe('"user"');
+    expect(planArgumentText(12)).toBe('12');
+    expect(planArgumentText(['A', 2])).toBe('["A",2]');
+    expect(planArgumentText(null)).toBe('null');
   });
 
   it('a write that waits says how long, a write that does not says nothing', () => {

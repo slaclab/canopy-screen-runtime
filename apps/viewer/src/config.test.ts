@@ -330,6 +330,15 @@ describe('loadConfig views', () => {
     }
   });
 
+  it('keeps a plans path, parsed as views is, and omits anything else', async () => {
+    serve({ pvMode: 'hare', plans: { path: 'plans/queue' } });
+    expect((await loadConfig('http://h/')).plans).toEqual({ path: 'plans/queue' });
+    for (const plans of [undefined, {}, { path: '' }, { path: 3 }, 'plans']) {
+      serve({ pvMode: 'hare', plans });
+      expect(await loadConfig('http://h/')).not.toHaveProperty('plans');
+    }
+  });
+
   it('keeps a views path', async () => {
     serve({ pvMode: 'hare', views: { path: 'views' } });
     expect((await loadConfig('http://h/')).views).toEqual({ path: 'views' });

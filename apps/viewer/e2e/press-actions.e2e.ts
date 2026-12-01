@@ -1,4 +1,4 @@
-// Actions of a press in the built viewer, over the mocked PV socket and
+// Three actions of a press in the built viewer, over the mocked PV socket and
 // a stubbed host:
 //
 // - `wait`: two writes with a stated pause are one dialog, which marks the
@@ -8,9 +8,13 @@
 //   host's store and writes nothing to the machine; after the machine has
 //   moved, a restore shows the present value beside the saved one and, once
 //   confirmed, writes the saved values in the order of its own list.
+// - `queue_plan`: the request goes through the write gate. The dialog shows
+//   the plan and its arguments; declined, nothing is posted; confirmed, one
+//   request carries the plan, the screen's origin, the control target's
+//   binding and the confirmation.
 //
-// The host's value-set route (config.json `valueSets.path`) is answered
-// here as docs/confirmed-and-staged-writes.md states it. The
+// The host's two routes (config.json `valueSets.path`, `plans.path`) are
+// answered here as docs/confirmed-and-staged-writes.md states them. The
 // screen replaces the write-probe draft in transit: no fixture file.
 
 import { expect, test } from '@playwright/test';
@@ -85,6 +89,21 @@ const PRESS_SCREEN = {
         },
         100
       ),
+      button(
+        'pa-plan',
+        {
+          label: 'Load user mode',
+          confirmText: 'The plan sets every supply of ${DEV} to its user value.',
+          actions: [
+            {
+              type: 'queue_plan',
+              plan: 'load_mode',
+              args: { device: '${DEV}', mode: 'user', steps: 12 },
+            },
+          ],
+        },
+        140
+      ),
     ],
   },
 };
@@ -114,17 +133,20 @@ interface Host {
   writes: SeenWrite[];
   /** Requests to the value-set route, in order. */
   sets: SeenSetRequest[];
+  /** Bodies posted to the plan route, in order. */
+  plans: unknown[];
 }
 
 /**
  * Hare mode (the deployment asks before every write), a config.json that
- * names the value-set route, the press screen, and the host: timed PV writes
- * and a value-set store that holds what it is given.
+ * names the two host routes, the press screen, and the host: timed PV writes,
+ * a value-set store that holds what it is given, a plan queue that takes
+ * every plan.
  */
 async function open(page: Page): Promise<Host> {
   const channels = { ...CHANNELS };
   await installHareMock(page, { channels });
-  const host: Host = { channels, writes: [], sets: [] };
+  const host: Host = { channels, writes: [], sets: [], plans: [] };
   // Registered after the mock's: this one answers config.json.
   await page.route('**/config.json', async (route) => {
     const response = await route.fetch();
@@ -136,6 +158,7 @@ async function open(page: Page): Promise<Host> {
         pvMode: 'hare',
         confirmWrites: true,
         valueSets: { path: 'value-sets' },
+        plans: { path: 'plans/queue' },
       },
     });
   });
@@ -180,12 +203,19 @@ async function open(page: Page): Promise<Host> {
     return route.fallback();
   });
 
+  await page.route(`**${PREFIX}/plans/queue`, async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    host.plans.push(route.request().postDataJSON() as unknown);
+    await route.fulfill({ status: 200, json: { detail: 'queued' } });
+  });
+
   await page.goto(`${PREFIX}/embed/${SCREEN}`);
   return host;
 }
 
 const dialog = (page: Page): Locator => page.getByTestId('canopy-write-dialog');
 const confirm = (page: Page): Locator => page.getByTestId('canopy-write-confirm');
+const decline = (page: Page): Locator => page.getByTestId('canopy-write-decline');
 const toast = (page: Page): Locator => page.getByTestId('canopy-write-toast');
 const press = (page: Page, id: string): Locator => page.locator(`[data-node-id="${id}"] button`);
 
@@ -195,6 +225,18 @@ async function writeRows(page: Page): Promise<string[][]> {
     .locator('.canopy-write-dialog__writes tbody tr')
     .evaluateAll((trs) =>
       trs.map((tr) => [...tr.querySelectorAll('td')].map((td) => (td.textContent ?? '').trim()))
+    );
+}
+
+/** The labelled rows of a dialog as [label, content]. */
+async function labelledRows(page: Page): Promise<string[][]> {
+  return dialog(page)
+    .locator('.canopy-write-dialog__row')
+    .evaluateAll((all) =>
+      all.map((row) => [
+        row.querySelector('th')?.textContent ?? '',
+        row.querySelector('td')?.textContent ?? '',
+      ])
     );
 }
 
@@ -264,4 +306,47 @@ test('save then restore: the host keeps the values; the restore asks, then write
     [MODE, expect.objectContaining({ value: 3 })],
   ]);
   await expect(toast(page).last()).toHaveText('written');
+});
+
+test('queue_plan: the dialog shows the plan; declined posts nothing, confirmed posts one request', async ({
+  page,
+}) => {
+  const host = await open(page);
+
+  await press(page, 'pa-plan').click();
+  await expect(dialog(page)).toBeVisible();
+  await expect(page.getByTestId('canopy-write-title')).toHaveText('Queue the plan load_mode?');
+  await expect(page.getByTestId('canopy-write-text')).toHaveText(
+    'The plan sets every supply of DEV:4 to its user value.'
+  );
+  await expect(dialog(page).locator('.canopy-write-target')).toHaveText('Probe');
+  await expect(page.getByTestId('canopy-plan')).toBeVisible();
+  expect(await labelledRows(page)).toEqual([
+    ['plan', 'load_mode'],
+    ['device', '"DEV:4"'],
+    ['mode', '"user"'],
+    ['steps', '12'],
+  ]);
+  await expect(confirm(page)).toHaveText('Queue');
+
+  await decline(page).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(toast(page)).toHaveCount(0);
+  expect(host.plans, 'a declined dialog posts nothing').toEqual([]);
+
+  await press(page, 'pa-plan').click();
+  await expect(dialog(page)).toBeVisible();
+  expect(host.plans, 'nothing is posted before the confirm').toEqual([]);
+  await confirm(page).click();
+  await expect(toast(page)).toHaveText('queued: load_mode');
+  expect(host.plans).toEqual([
+    {
+      plan: 'load_mode',
+      args: { device: 'DEV:4', mode: 'user', steps: 12 },
+      origin: expect.objectContaining({ screen: expect.stringContaining('write-probe') }),
+      binding: 'probe@1',
+      confirmed: true,
+    },
+  ]);
+  expect(host.writes, 'a plan request is not a PV write').toEqual([]);
 });

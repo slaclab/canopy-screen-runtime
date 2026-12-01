@@ -347,12 +347,14 @@ function wrapperAttributes(
 /**
  * Whether an action list holds a write that goes to the machine: a `write_pv`
  * to a machine channel, an `apply_staged` (staged values are machine
- * channels' only), or a `restore_values` with a machine channel.
+ * channels' only), a `restore_values` with a machine channel, or a
+ * `queue_plan` (a plan moves the machine).
  */
 function hasMachineWrite(actions: readonly RuntimeAction[], macros: MacroValues): boolean {
   return actions.some(
     (a) =>
       a.type === 'apply_staged' ||
+      a.type === 'queue_plan' ||
       (a.type === 'write_pv' && !isGateBypass(substituteMacros(a.pvName, macros))) ||
       (a.type === 'restore_values' &&
         a.pvs.some((pv) => !isGateBypass(substituteMacros(pv, macros))))
