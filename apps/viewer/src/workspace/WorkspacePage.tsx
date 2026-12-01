@@ -176,6 +176,7 @@ import {
   barPlacement,
 } from './tileHeaders.js';
 import { useWorkspaceManifest } from './useWorkspaceManifest.js';
+import { reportPageReady } from './host/pageReady.js';
 import {
   framedBySameOrigin,
   keyForUrl,
@@ -628,12 +629,17 @@ export function WorkspacePage({ screensBaseUrl, config }: WorkspacePageProps) {
   const [intentWanted, setIntentWanted] = useState(false);
   const {
     listing: manifest,
+    status: listingStatus,
     manifest: wholeManifest,
     refetch: refetchManifest,
   } = useWorkspaceManifest(screensBaseUrl, {
     channel: push,
     wholeWanted: screenOpen || intentWanted,
   });
+  // The host's loading indicator over this tile ends on the first outcome.
+  useEffect(() => {
+    if (listingStatus !== 'loading') reportPageReady(listingStatus);
+  }, [listingStatus]);
   // A tree row was pressed: its screen's document is asked for now, and the
   // ScreenPage the click mounts takes that request (screenDocuments.ts). A
   // screen already open is not fetched again for it. With no screen open
@@ -2143,6 +2149,7 @@ export function WorkspacePage({ screensBaseUrl, config }: WorkspacePageProps) {
                     >
                       <ScreenTree
                         screens={manifest?.screens ?? []}
+                        listing={listingStatus}
                         navigation={manifest?.navigation}
                         tools={toolEntries}
                         onOpen={onOpen}

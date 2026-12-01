@@ -29,10 +29,6 @@ body,
   padding: 0;
 }
 
-.viewer-loading {
-  color: var(--canopy-text-secondary);
-}
-
 .viewer-back {
   display: flex;
   align-items: center;
