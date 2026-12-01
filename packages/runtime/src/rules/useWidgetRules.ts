@@ -11,8 +11,10 @@ import type {
   Rule,
   RuleValue,
 } from '@slaclab/canopy-screen-ir';
-import type { FormulaScalarValue } from '../formula.js';
-import { useFormulaSubscriber } from '../formula.js';
+import type { FormulaScalarValue, FormulaVectorInputs, VectorSource } from '../formula.js';
+import { formulaStartTimeoutMs, NO_ANSWER, useFormulaSubscriber } from '../formula.js';
+import { vectorMembers } from './vectorMembers.js';
+import { TEXT_ROLE } from '../theme/defaultRoles.js';
 import { resolveRole } from '../theme/resolveRoles.js';
 import { useColorScheme } from '../theme/schemeContext.js';
 import type { CompiledRule, RuleScalar } from './compileRule.js';
@@ -26,21 +28,29 @@ const NO_LIVE: ReadonlyMap<CompiledRule, LiveState> = new Map();
  * map means the rule has settled (a result or an error arrived).
  */
 interface LiveState {
-  /** The latest result; kept across a non-retryable error. */
+  /** The latest result; undefined after a null value. */
   readonly value: FormulaScalarValue | undefined;
-  /** A retryable error arrived since the latest result. */
+  /** An error arrived since the latest result, or no answer came in time. */
   readonly stale: boolean;
+  /** What failed, while stale: the error's code and message. */
+  readonly problem?: string | undefined;
+  /** The members summary of the latest result, when its formula has a vector token. */
+  readonly vectorInputs?: FormulaVectorInputs | undefined;
 }
 
 /** The rule outputs of one node plus its live-data state. */
 export interface WidgetRulesState {
   /**
    * Latest output per rule, aligned by index with `rules`; `undefined` means
-   * "no output" (the widget keeps its base prop). A stale rule has no output.
+   * "no output" (the widget keeps its base prop). A stale rule has no output,
+   * but one that drives a colour gives `NO_STATE_COLOR`, or the theme's text
+   * colour when the colour is a foreground.
    */
   readonly outputs: readonly (RuleScalar | undefined)[];
-  /** Some live rule had a retryable error since its latest result. */
+  /** Some live rule had an error since its latest result, or never got an answer. */
   readonly stale: boolean;
+  /** What failed in the stale rules (code and message of each error), for the hover. */
+  readonly problem: string | undefined;
   /**
    * Some live rule has delivered a result or an error — or the node has no
    * live rule to wait for (none, static only, every one failed to compile, or
@@ -53,10 +63,51 @@ export interface WidgetRulesState {
    * are its rules' inputs.
    */
   readonly delivered: boolean;
+  /**
+   * The members summary of each live rule's latest result, with the channels
+   * its vector tokens name; a stale rule has none.
+   */
+  readonly vectorSources: readonly VectorSource[];
+  /** Some rule draws `NO_STATE_COLOR` on the node: the cue must stand out from it. */
+  readonly noStateColor: boolean;
 }
 
-function isRetryable(error: Error): boolean {
-  return (error as { retryable?: unknown }).retryable === true;
+/**
+ * The colour of a node without a state: the token the disconnected look of
+ * every widget uses, which the scheme's DISCONNECTED role sets.
+ */
+export const NO_STATE_COLOR = 'var(--pydm-alarm-disconnected)';
+
+/** An error, no answer in time, or a result without a value: nothing to show. */
+function hasNoState(state: LiveState | undefined): boolean {
+  return state !== undefined && (state.stale || state.value === undefined);
+}
+
+/** Whether a rule drives a colour: `fillColor`, `color`, `background`, ... */
+function drivesColor(rule: CompiledRule): boolean {
+  return /color$/i.test(rule.targetProperty) || rule.targetProperty === 'background';
+}
+
+/**
+ * Whether the colour a rule drives is one that is drawn on top of another
+ * (text, a foreground), told by the property's name: `color`, or a name with
+ * `foreground`, `text` or `font` in it. Every other colour (fill, background,
+ * line, border, an on/off colour) is a surface.
+ */
+function drivesForeground(rule: CompiledRule): boolean {
+  return rule.targetProperty === 'color' || /foreground|text|font/i.test(rule.targetProperty);
+}
+
+const MEMBERS = new WeakMap<CompiledRule, readonly string[]>();
+
+/** The channels a live rule's vector tokens name (to count one formula once), read once. */
+function membersOf(rule: Exclude<CompiledRule, { kind: 'static' }>): readonly string[] {
+  let members = MEMBERS.get(rule);
+  if (members === undefined) {
+    members = vectorMembers(rule.spec);
+    MEMBERS.set(rule, members);
+  }
+  return members;
 }
 
 function isLive(rule: CompiledRule | undefined): rule is Exclude<CompiledRule, { kind: 'static' }> {
@@ -123,10 +174,12 @@ function resolveArm(arm: RuleValue | undefined, flat: FlatScheme): RuleScalar | 
  * the widget keeps its base props. Without a FormulaSubscriber in context,
  * only static rules produce outputs.
  *
- * A retryable subscription error (the sdk's `retryable`, kept on the
- * FormulaError the Formula Engine adapter and the local evaluator raise) marks the rule
- * stale: its output drops to the base prop until the next result. A
- * non-retryable error keeps the latest output and only settles the rule.
+ * A subscription error, retryable or not, marks the rule stale: its output
+ * drops to the base prop until the next result (a colour: to
+ * `NO_STATE_COLOR`, whatever the screen authored, as after a result without
+ * a value), and `problem` says what failed. A light never keeps the colour of a result its formula no longer
+ * stands behind. A rule that got no result, null value or error within
+ * `formulaStartTimeoutMs()` is stale in the same way.
  *
  * Callers must pass stable identities (the renderer memoizes `macros`); the
  * subscriptions re-establish when any input changes.
@@ -175,29 +228,65 @@ export function useWidgetRulesState(
       if (!isLive(rule)) continue;
       unsubscribes.push(
         subscriber.subscribe(rule.spec, {
-          onResult: (value) => {
-            update(rule, () => ({ value, stale: false }));
+          onResult: (value, meta) => {
+            update(rule, () => ({ value, stale: false, vectorInputs: meta?.vectorInputs }));
           },
+          // Evaluated, no value: no output (the base prop), and not stale.
+          onNoValue: (meta) => {
+            update(rule, () => ({
+              value: undefined,
+              stale: false,
+              vectorInputs: meta?.vectorInputs,
+            }));
+          },
+          // Any error, retryable or not: what the rule showed no longer
+          // holds, and neither does the summary of the result before.
           onError: (error) => {
-            const retryable = isRetryable(error);
             console.warn(
               `rule targeting '${rule.targetProperty}' subscription error: ${error.message}`
             );
-            update(rule, (prev) => ({
-              value: prev?.value,
-              stale: retryable || (prev?.stale ?? false),
-            }));
+            update(rule, () => ({ value: undefined, stale: true, problem: error.message }));
           },
         })
       );
     }
+    // Pending is bounded: a rule nothing has answered in time has no state.
+    const live = compiled.filter(isLive);
+    const timer =
+      live.length === 0
+        ? undefined
+        : setTimeout(() => {
+            setLive((prev) => {
+              if (live.every((rule) => prev.has(rule))) return prev;
+              const map = new Map(prev);
+              for (const rule of live) {
+                if (!map.has(rule))
+                  map.set(rule, { value: undefined, stale: true, problem: NO_ANSWER });
+              }
+              return map;
+            });
+          }, formulaStartTimeoutMs());
     return () => {
+      clearTimeout(timer);
       for (const unsubscribe of unsubscribes) unsubscribe();
     };
   }, [compiled, subscriber]);
 
   const arms = useMemo(() => selectArms(compiled, live), [compiled, live]);
-  const outputs = useMemo(() => arms.map((arm) => resolveArm(arm, flat)), [arms, flat]);
+  // A colour whose rule has no state is the viewer's own no-state colour, not
+  // the one the screen authored: that may be the colour of a good state.
+  const outputs = useMemo(
+    () =>
+      arms.map((arm, index) => {
+        const rule = compiled[index];
+        if (isLive(rule) && drivesColor(rule) && hasNoState(live.get(rule))) {
+          // Text stays readable on a no-state surface: the theme's text colour.
+          return drivesForeground(rule) ? resolveRole(TEXT_ROLE, flat) : NO_STATE_COLOR;
+        }
+        return resolveArm(arm, flat);
+      }),
+    [arms, compiled, live, flat]
+  );
 
   const liveRules = compiled.filter(isLive);
   const stale = liveRules.some((rule) => live.get(rule)?.stale === true);
@@ -209,9 +298,30 @@ export function useWidgetRulesState(
       return state !== undefined && !state.stale && state.value !== undefined;
     });
 
+  // A stale rule has no summary: the hover says what failed instead.
+  const vectorSources = useMemo(
+    () =>
+      compiled.filter(isLive).map((rule) => {
+        const state = live.get(rule);
+        return {
+          members: membersOf(rule),
+          inputs: state === undefined || state.stale ? undefined : state.vectorInputs,
+        };
+      }),
+    [compiled, live]
+  );
+  const problems = [...new Set(liveRules.flatMap((rule) => live.get(rule)?.problem ?? []))];
+  const problem = problems.length > 0 ? problems.join('; ') : undefined;
+
+  // The cue replaces a node's outline, so a no-state outline colour is not drawn.
+  const noStateColor = outputs.some(
+    (output, index) =>
+      output === NO_STATE_COLOR && compiled[index]?.targetProperty !== 'outlineColor'
+  );
+
   return useMemo(
-    () => ({ outputs, stale, settled, delivered }),
-    [outputs, stale, settled, delivered]
+    () => ({ outputs, stale, settled, delivered, vectorSources, problem, noStateColor }),
+    [outputs, stale, settled, delivered, vectorSources, problem, noStateColor]
   );
 }
 

@@ -23,7 +23,7 @@ import type { FormulaScalarValue, FormulaSpec, FormulaSubscribeOptions } from '.
 import { FormulaSubscriberContext } from '../formula.js';
 import { ScreenRenderer } from '../render/ScreenRenderer.js';
 import { FormulaError } from '../formula.js';
-import { useWidgetRules, useWidgetRulesState } from './useWidgetRules.js';
+import { NO_STATE_COLOR, useWidgetRules, useWidgetRulesState } from './useWidgetRules.js';
 
 class StubSubscriber {
   readonly subscriptions: { spec: FormulaSpec; options: FormulaSubscribeOptions }[] = [];
@@ -248,6 +248,8 @@ function probeProps(): Record<string, unknown> {
 const OK = { $role: 'OK', fallback: '#00ff00' } as const;
 const MAJOR = { $role: 'MAJOR', fallback: '#ff0000' } as const;
 const okIndex = canopyDefaultFlat.roles.indexOf('OK');
+/** The colour of a text or foreground without a state: the theme's text colour. */
+const NO_STATE_TEXT = `var(--cr-${canopyDefaultFlat.roles.indexOf('Text')}, #161616)`;
 const majorIndex = canopyDefaultFlat.roles.indexOf('MAJOR');
 const ONE_ARM = '0 if ({0} == 1) else (-1)';
 
@@ -572,7 +574,7 @@ describe('useWidgetRulesState', () => {
   it('a live rule: unsettled, then a result settles; a retryable error is stale and drops to base', () => {
     const rules = [ladderRule('r1', 'DEV:SEVR')];
     const { result } = renderRules(rules);
-    expect(result.current).toEqual({
+    expect(result.current).toMatchObject({
       outputs: [undefined],
       stale: false,
       settled: false,
@@ -580,7 +582,7 @@ describe('useWidgetRulesState', () => {
     });
 
     stub.push('{0} == 1', 0);
-    expect(result.current).toEqual({
+    expect(result.current).toMatchObject({
       outputs: ['#ff0000'],
       stale: false,
       settled: true,
@@ -588,8 +590,8 @@ describe('useWidgetRulesState', () => {
     });
 
     stub.fail('{0} == 1', outage());
-    expect(result.current).toEqual({
-      outputs: [undefined],
+    expect(result.current).toMatchObject({
+      outputs: [NO_STATE_TEXT],
       stale: true,
       settled: true,
       delivered: false,
@@ -597,7 +599,7 @@ describe('useWidgetRulesState', () => {
 
     // The next result, even the same arm, clears stale and restores the output.
     stub.push('{0} == 1', 0);
-    expect(result.current).toEqual({
+    expect(result.current).toMatchObject({
       outputs: ['#ff0000'],
       stale: false,
       settled: true,
@@ -608,36 +610,47 @@ describe('useWidgetRulesState', () => {
   it('the onError path settles: a retryable error before any result is stale and settled', () => {
     const { result } = renderRules([ladderRule('r1', 'DEV:SEVR')]);
     stub.fail('{0} == 1', outage());
-    expect(result.current).toEqual({
-      outputs: [undefined],
+    expect(result.current).toMatchObject({
+      outputs: [NO_STATE_TEXT],
       stale: true,
       settled: true,
       delivered: false,
     });
   });
 
-  it('a non-retryable error settles without stale and keeps the last output', () => {
+  it('a non-retryable error is stale too: the last output is dropped, the problem named', () => {
     const { result } = renderRules([ladderRule('r1', 'DEV:SEVR')]);
     stub.fail('{0} == 1', terminal());
-    expect(result.current).toEqual({
-      outputs: [undefined],
-      stale: false,
+    expect(result.current).toMatchObject({
+      outputs: [NO_STATE_TEXT],
+      stale: true,
       settled: true,
       delivered: false,
     });
 
     stub.push('{0} == 1', 0);
-    stub.fail('{0} == 1', terminal());
-    expect(result.current).toEqual({
+    expect(result.current).toMatchObject({
       outputs: ['#ff0000'],
       stale: false,
-      settled: true,
-      delivered: true,
+      problem: undefined,
     });
+    stub.fail('{0} == 1', terminal());
+    expect(result.current).toMatchObject({
+      outputs: [NO_STATE_TEXT],
+      stale: true,
+      settled: true,
+      delivered: false,
+    });
+    expect(result.current.problem).toBe(terminal().message);
 
-    // A plain Error (no retryable flag) is not retryable either.
+    // A plain Error (no retryable flag) is an error like any other.
+    stub.push('{0} == 1', 0);
     stub.fail('{0} == 1', new Error('mixed locals'));
-    expect(result.current.stale).toBe(false);
+    expect(result.current).toMatchObject({
+      outputs: [NO_STATE_TEXT],
+      stale: true,
+      problem: 'mixed locals',
+    });
   });
 
   it('only the stale rule drops to base; the node is stale while any live rule is', () => {
@@ -648,7 +661,7 @@ describe('useWidgetRulesState', () => {
       stub.subscriptions[0]!.options.onResult(0);
     });
     // One live rule delivering is enough to settle the node.
-    expect(result.current).toEqual({
+    expect(result.current).toMatchObject({
       outputs: ['#ff0000', undefined],
       stale: false,
       settled: true,
@@ -661,8 +674,8 @@ describe('useWidgetRulesState', () => {
     act(() => {
       stub.subscriptions[1]!.options.onError?.(outage());
     });
-    expect(result.current).toEqual({
-      outputs: ['#ff0000', undefined],
+    expect(result.current).toMatchObject({
+      outputs: ['#ff0000', NO_STATE_COLOR],
       stale: true,
       settled: true,
       delivered: true,
@@ -671,7 +684,7 @@ describe('useWidgetRulesState', () => {
     act(() => {
       stub.subscriptions[1]!.options.onResult(0);
     });
-    expect(result.current).toEqual({
+    expect(result.current).toMatchObject({
       outputs: ['#ff0000', '#ff0000'],
       stale: false,
       settled: true,
@@ -681,7 +694,7 @@ describe('useWidgetRulesState', () => {
 
   it('static rules count as settled; with a live rule beside them the node waits for it', () => {
     const only = renderRules([staticRule]);
-    expect(only.result.current).toEqual({
+    expect(only.result.current).toMatchObject({
       outputs: ['#123456'],
       stale: false,
       settled: true,
@@ -691,7 +704,7 @@ describe('useWidgetRulesState', () => {
     only.unmount();
 
     const mixed = renderRules([staticRule, ladderRule('r1', 'DEV:SEVR')]);
-    expect(mixed.result.current).toEqual({
+    expect(mixed.result.current).toMatchObject({
       outputs: ['#123456', undefined],
       stale: false,
       settled: false,
@@ -699,8 +712,8 @@ describe('useWidgetRulesState', () => {
     });
     stub.fail('{0} == 1', outage());
     // Stale resets the live rule's output only; the static output stays.
-    expect(mixed.result.current).toEqual({
-      outputs: ['#123456', undefined],
+    expect(mixed.result.current).toMatchObject({
+      outputs: ['#123456', NO_STATE_TEXT],
       stale: true,
       settled: true,
       delivered: false,
@@ -710,13 +723,13 @@ describe('useWidgetRulesState', () => {
   it('settled at once when every rule fails to compile, with no rules, or with no subscriber', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      expect(renderRules([brokenRule]).result.current).toEqual({
+      expect(renderRules([brokenRule]).result.current).toMatchObject({
         outputs: [undefined],
         stale: false,
         settled: true,
         delivered: false,
       });
-      expect(renderRules([]).result.current).toEqual({
+      expect(renderRules([]).result.current).toMatchObject({
         outputs: [],
         stale: false,
         settled: true,
@@ -724,7 +737,7 @@ describe('useWidgetRulesState', () => {
       });
       const lone = [ladderRule('r1', 'DEV:SEVR')];
       const noSubscriber = renderHook(() => useWidgetRulesState(lone, NO_FORMULAS, NO_MACROS));
-      expect(noSubscriber.result.current).toEqual({
+      expect(noSubscriber.result.current).toMatchObject({
         outputs: [undefined],
         stale: false,
         settled: true,
@@ -741,7 +754,7 @@ describe('useWidgetRulesState', () => {
       const { result } = renderRules([brokenRule, ladderRule('r1', 'DEV:SEVR')]);
       expect(result.current.settled).toBe(false);
       stub.push('{0} == 1', -1);
-      expect(result.current).toEqual({
+      expect(result.current).toMatchObject({
         outputs: [undefined, '#ffffff'],
         stale: false,
         settled: true,
@@ -761,15 +774,15 @@ describe('useWidgetRulesState', () => {
     stub.push('{0} == 1', 0);
     expect(result.current).toEqual(['#ff0000']);
     stub.fail('{0} == 1', outage());
-    expect(result.current).toEqual([undefined]);
+    expect(result.current).toEqual([NO_STATE_TEXT]);
   });
 
-  it('end to end: a stale rule returns the widget to its base prop until the next result', () => {
+  it('end to end: a stale rule draws a foreground as the theme text colour until the next result', () => {
     renderScreen(probeDoc(OK, [MAJOR], null));
     stub.push(ONE_ARM, 0);
     expect(probeProps().foregroundColor).toBe('var(--cr-' + majorIndex + ', #ff0000)');
     stub.fail(ONE_ARM, outage());
-    expect(probeProps().foregroundColor).toBe('var(--cr-' + okIndex + ', #00ff00)');
+    expect(probeProps().foregroundColor).toBe(NO_STATE_TEXT);
     stub.push(ONE_ARM, 0);
     expect(probeProps().foregroundColor).toBe('var(--cr-' + majorIndex + ', #ff0000)');
   });

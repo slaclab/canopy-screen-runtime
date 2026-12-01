@@ -29,6 +29,91 @@ export type FormulaScalarValue = number | string | boolean;
 export type FormulaSeverity = 'NO_ALARM' | 'MINOR' | 'MAJOR' | 'INVALID';
 
 /**
+ * The members of a formula's vector tokens (`{*}`, `{g.*}`), summed up: how
+ * many there are and which have no value. Only a formula with a vector token
+ * has it.
+ */
+export interface FormulaVectorInputs {
+  /** Number of channels the vector tokens name. */
+  readonly count: number;
+  /** Channels that are disconnected or have no sample, in member order; capped. */
+  readonly missing: readonly string[];
+  /** Number of further such channels that `missing` does not name. */
+  readonly more: number;
+}
+
+/** `value` as a members summary, or undefined when it is not of that shape. */
+export function asVectorInputs(value: unknown): FormulaVectorInputs | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { count, missing, more } = value as Record<string, unknown>;
+  if (!Number.isInteger(count) || !Number.isInteger(more) || !Array.isArray(missing)) {
+    return undefined;
+  }
+  if (!missing.every((name) => typeof name === 'string')) return undefined;
+  return { count: count as number, missing: missing as string[], more: more as number };
+}
+
+/** Most channels without a value that one hover names, over all formulas of a node. */
+export const VECTOR_MISSING_NAMED = 20;
+
+/** One formula's members summary, with the channels its vector tokens name. */
+export interface VectorSource {
+  /** The member channels; empty when they are not known. */
+  readonly members: readonly string[];
+  readonly inputs: FormulaVectorInputs | undefined;
+}
+
+/**
+ * One summary for the formulas feeding one node. Formulas with the same
+ * members count once (one formula read by two rules); at most
+ * `VECTOR_MISSING_NAMED` channels are named, the rest counted in `more`.
+ */
+export function combineVectorInputs(
+  sources: readonly VectorSource[]
+): FormulaVectorInputs | undefined {
+  const seen = new Set<string>();
+  const distinct: FormulaVectorInputs[] = [];
+  for (const { members, inputs } of sources) {
+    if (inputs === undefined) continue;
+    if (members.length > 0) {
+      const key = members.join('\n');
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    distinct.push(inputs);
+  }
+  if (distinct.length === 0) return undefined;
+  const names = [...new Set(distinct.flatMap((d) => d.missing))];
+  return {
+    count: distinct.reduce((sum, d) => sum + d.count, 0),
+    missing: names.slice(0, VECTOR_MISSING_NAMED),
+    more:
+      Math.max(names.length - VECTOR_MISSING_NAMED, 0) +
+      distinct.reduce((sum, d) => sum + d.more, 0),
+  };
+}
+
+/** What a node says when its formula was asked and nothing came back. */
+export const NO_ANSWER = 'no answer from the formula service';
+
+let startTimeoutMs = 3000;
+
+/**
+ * How long a consumer waits for the first result, null value or error of a
+ * formula before it stops showing "no result yet" and shows that it has no
+ * state. The server holds a first result for its start window (1 s); this is
+ * that window plus margin.
+ */
+export function formulaStartTimeoutMs(): number {
+  return startTimeoutMs;
+}
+
+/** Set `formulaStartTimeoutMs` (one setting for the whole runtime). */
+export function setFormulaStartTimeoutMs(ms: number): void {
+  startTimeoutMs = ms;
+}
+
+/**
  * Optional per-result metadata. Rules ignore it; formula-backed widget
  * channels (see ScreenPVService) surface it as the channel's alarm state.
  */
@@ -37,6 +122,8 @@ export interface FormulaResultMeta {
   readonly severity?: FormulaSeverity;
   /** Result timestamp, epoch ms (Formula Engine: the newest input sample used). */
   readonly timestampMs?: number;
+  /** The members of the formula's vector tokens; absent = it has none. */
+  readonly vectorInputs?: FormulaVectorInputs;
 }
 
 /**
@@ -62,6 +149,12 @@ export interface FormulaSubscribeOptions {
   /** Re-evaluation poll interval; omitted/0 = event-driven (on PV change). */
   intervalMs?: number;
   onResult: (value: FormulaScalarValue, meta?: FormulaResultMeta) => void;
+  /**
+   * The formula was evaluated and has no value to give (the server sends a
+   * number that JSON cannot hold as `null`). What the consumer showed before
+   * no longer holds; `meta` is that of the evaluation.
+   */
+  onNoValue?: (meta?: FormulaResultMeta) => void;
   onError?: (error: Error) => void;
 }
 
