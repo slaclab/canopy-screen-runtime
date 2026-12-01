@@ -88,6 +88,14 @@
       "schemaVersion": "1.0"
     },
     {
+      "id": "hover-outside",
+      "kind": "ir",
+      "title": "Hover Outside",
+      "category": "drafts",
+      "path": "hover-outside.screen.json",
+      "schemaVersion": "1.0"
+    },
+    {
       "id": "plot-panel",
       "kind": "ir",
       "title": "Plot Panel",

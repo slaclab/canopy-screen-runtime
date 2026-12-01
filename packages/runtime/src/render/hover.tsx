@@ -5,8 +5,11 @@
 //   draws a layer over its box: a translucent accent fill, an accent outline
 //   and, when the node carries `props.hoverLabel`, that label inside its box,
 //   bottom-left unless `props.hoverLabelPlacement` names another corner or
-//   `center`. The layer and the label are inert to the pointer, so clicks
-//   still reach the wrapper.
+//   `center`. The placement may also put the label outside the box (`above`,
+//   `below`, `left-of`, `right-of`), so that a control keeps its caption or
+//   its value in view: the label is then drawn over the node's neighbours and
+//   moved only as far as it takes to stay in view. The layer and the label
+//   are inert to the pointer, so clicks still reach the wrapper.
 // - A polygon carrying `props.hitArea: 'shape'` is met by the pointer on its
 //   drawn shape and not on its box (the Polygon widget draws the target):
 //   over the inside of a closed polygon, along an open one widened to
@@ -184,18 +187,68 @@ const PLACEMENTS = {
   center: { alignItems: 'center', justifyContent: 'center' },
 } as const;
 
-export type HoverLabelPlacement = keyof typeof PLACEMENTS;
+/** Gap between the hover label and the node's edges, authored px. */
+const LABEL_INSET = 6;
+
+/**
+ * Where the hover label sits outside the node: against one edge of the box,
+ * a gap away and centred along it. `anchor` is the transform that centres it;
+ * `opposite` is the side it takes when its own would cut it off.
+ */
+const OUTSIDE_PLACEMENTS = {
+  above: {
+    at: { bottom: '100%', left: '50%', marginBottom: `${LABEL_INSET}px` },
+    anchor: 'translate(-50%, 0)',
+    axis: 'y',
+    opposite: 'below',
+  },
+  below: {
+    at: { top: '100%', left: '50%', marginTop: `${LABEL_INSET}px` },
+    anchor: 'translate(-50%, 0)',
+    axis: 'y',
+    opposite: 'above',
+  },
+  'left-of': {
+    at: { right: '100%', top: '50%', marginRight: `${LABEL_INSET}px` },
+    anchor: 'translate(0, -50%)',
+    axis: 'x',
+    opposite: 'right-of',
+  },
+  'right-of': {
+    at: { left: '100%', top: '50%', marginLeft: `${LABEL_INSET}px` },
+    anchor: 'translate(0, -50%)',
+    axis: 'x',
+    opposite: 'left-of',
+  },
+} as const;
+
+/** Every style an outside placement sets, to clear before another is put on. */
+const OUTSIDE_KEYS = [
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'marginTop',
+  'marginRight',
+  'marginBottom',
+  'marginLeft',
+] as const;
+
+type InsidePlacement = keyof typeof PLACEMENTS;
+type OutsidePlacement = keyof typeof OUTSIDE_PLACEMENTS;
+export type HoverLabelPlacement = InsidePlacement | OutsidePlacement;
+
+const isOutside = (placement: HoverLabelPlacement): placement is OutsidePlacement =>
+  Object.hasOwn(OUTSIDE_PLACEMENTS, placement);
 
 /** The `hoverLabelPlacement` of `props`; bottom-left when absent or unknown. */
 export function hoverLabelPlacement(props: Readonly<Record<string, unknown>>): HoverLabelPlacement {
   const placement = props.hoverLabelPlacement;
-  return typeof placement === 'string' && Object.hasOwn(PLACEMENTS, placement)
+  return typeof placement === 'string' &&
+    (Object.hasOwn(PLACEMENTS, placement) || Object.hasOwn(OUTSIDE_PLACEMENTS, placement))
     ? (placement as HoverLabelPlacement)
     : 'bottom-left';
 }
-
-/** Gap between the hover label and the node's edges, authored px. */
-const LABEL_INSET = 6;
 
 /** The label chip of a hover layer, less its position. */
 function labelStyle(accent: string, flat: FlatScheme): CSSProperties {
@@ -226,17 +279,21 @@ export function HoverLayer({
   level?: HoverLevel;
   /** Draw the layer as the ellipse inscribed in the box. */
   round?: boolean;
-  /** Lift the label over later nodes and keep it inside the screen. */
+  /** Lift the label over later nodes and keep it in view. */
   raised?: boolean;
   flat: FlatScheme;
 }) {
   const accent = resolveRole(ACCENT, flat);
   const layerRef = useRef<HTMLDivElement>(null);
   const labelRef = useRef<HTMLSpanElement>(null);
+  // A label outside the box lies over the node's neighbours and may reach
+  // past what shows: it is always lifted and kept in view.
+  const outside = isOutside(placement) ? OUTSIDE_PLACEMENTS[placement] : null;
+  const lifted = raised || outside !== null;
   useLayoutEffect(() => {
-    if (raised && layerRef.current !== null && labelRef.current !== null) {
-      settleLabel(layerRef.current, labelRef.current, '', false);
-    }
+    if (!lifted || layerRef.current === null || labelRef.current === null) return;
+    if (isOutside(placement)) settleOutsideLabel(layerRef.current, labelRef.current, placement);
+    else settleLabel(layerRef.current, labelRef.current, '', false);
   });
   const radius = round ? '50%' : undefined;
   return (
@@ -256,7 +313,7 @@ export function HoverLayer({
         display: 'flex',
         padding: LABEL_INSET,
         boxSizing: 'border-box',
-        ...PLACEMENTS[placement],
+        ...(isOutside(placement) ? {} : PLACEMENTS[placement]),
       }}
     >
       <div
@@ -274,8 +331,10 @@ export function HoverLayer({
           ref={labelRef}
           data-canopy-hover-label=""
           style={{
-            position: 'relative',
-            ...(raised ? { zIndex: RAISED_Z } : {}),
+            ...(outside === null
+              ? { position: 'relative' }
+              : { position: 'absolute', ...outside.at, transform: outside.anchor }),
+            ...(lifted ? { zIndex: RAISED_Z } : {}),
             ...labelStyle(accent, flat),
           }}
         >
@@ -318,16 +377,47 @@ function shiftInto(low: number, high: number, min: number, max: number): number 
   return high > max ? max - high : 0;
 }
 
-/** Room kept between a shape's hover label and the screen's edge, authored px. */
+/** Room kept between a hover label and the edge of what shows, authored px. */
 const LABEL_EDGE_GAP = 4;
 /** Lifts the label of a hovered group over the nodes drawn after its node. */
 const RAISED_Z = 1;
 
 /**
+ * The part of the display a label of `layer` can show in: the screen, cut to
+ * every container between the two that clips its content (an embedded screen,
+ * a scrolling group). Null when the layer is in no screen.
+ */
+function visibleRegion(
+  layer: HTMLElement
+): { left: number; top: number; right: number; bottom: number } | null {
+  const screen = layer.closest('.canopy-screen');
+  if (screen === null) return null;
+  const { left, top, right, bottom } = screen.getBoundingClientRect();
+  const region = { left, top, right, bottom };
+  for (let at = layer.parentElement; at !== null && at !== screen; at = at.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(at);
+    const clipsX = overflowX !== '' && overflowX !== 'visible';
+    const clipsY = overflowY !== '' && overflowY !== 'visible';
+    if (!clipsX && !clipsY) continue;
+    const box = at.getBoundingClientRect();
+    if (clipsX) {
+      region.left = Math.max(region.left, box.left);
+      region.right = Math.min(region.right, box.right);
+    }
+    if (clipsY) {
+      region.top = Math.max(region.top, box.top);
+      region.bottom = Math.min(region.bottom, box.bottom);
+    }
+  }
+  return region;
+}
+
+/**
  * Turns the label of a shape's hover layer upright against everything that
- * turns the node, and moves it back inside the screen where it would be cut
- * off at the edge. A no-op where the layout cannot be measured. A box's
- * label (`anchor` '', `turnUpright` false) is only moved in.
+ * turns the node, and moves it back inside what shows of the screen where it
+ * would be cut off at an edge. A no-op where the layout cannot be measured.
+ * A box's label (`turnUpright` false) is only moved in; `anchor` is the
+ * transform its placement gives it.
  */
 function settleLabel(
   layer: HTMLElement,
@@ -341,18 +431,53 @@ function settleLabel(
   const turn = turnUpright ? `rotate(${(-Math.atan2(b, a) * 180) / Math.PI}deg)` : '';
   const upright = `${anchor} ${turn}`.trim();
   chip.style.transform = upright;
-  const screen = layer.closest('.canopy-screen')?.getBoundingClientRect();
+  const region = visibleRegion(layer);
   const determinant = a * d - b * c;
-  if (screen === undefined || screen.width === 0 || determinant === 0) return;
+  if (region === null || region.right <= region.left || determinant === 0) return;
   const box = chip.getBoundingClientRect();
   const gap = LABEL_EDGE_GAP * Math.hypot(a, b);
-  const dx = shiftInto(box.left, box.right, screen.left + gap, screen.right - gap);
-  const dy = shiftInto(box.top, box.bottom, screen.top + gap, screen.bottom - gap);
+  const dx = shiftInto(box.left, box.right, region.left + gap, region.right - gap);
+  const dy = shiftInto(box.top, box.bottom, region.top + gap, region.bottom - gap);
   if (dx === 0 && dy === 0) return;
   // The shift is known on the display; the label moves in the node's frame.
   const x = (d * dx - c * dy) / determinant;
   const y = (a * dy - b * dx) / determinant;
   chip.style.transform = `translate(${x}px, ${y}px) ${upright}`.trim();
+}
+
+/**
+ * Puts a label on the side of the box its placement names or, where that side
+ * would cut it off and the opposite one would not, on the opposite side; then
+ * moves it along the edge as far as it takes to stay in view. A label with
+ * room on neither side keeps its own and is moved in.
+ */
+function settleOutsideLabel(
+  layer: HTMLElement,
+  chip: HTMLElement,
+  placement: OutsidePlacement
+): void {
+  const put = (side: OutsidePlacement) => {
+    for (const key of OUTSIDE_KEYS) chip.style[key] = '';
+    Object.assign(chip.style, OUTSIDE_PLACEMENTS[side].at);
+    chip.style.transform = OUTSIDE_PLACEMENTS[side].anchor;
+  };
+  const { axis, opposite, anchor } = OUTSIDE_PLACEMENTS[placement];
+  put(placement);
+  const region = visibleRegion(layer);
+  if (region !== null && region.right > region.left) {
+    const isCut = () => {
+      const box = chip.getBoundingClientRect();
+      return axis === 'y'
+        ? box.top < region.top || box.bottom > region.bottom
+        : box.left < region.left || box.right > region.right;
+    };
+    if (isCut()) {
+      put(opposite);
+      if (isCut()) put(placement);
+    }
+  }
+  // Both sides of an axis share the anchor.
+  settleLabel(layer, chip, anchor, false);
 }
 
 /**

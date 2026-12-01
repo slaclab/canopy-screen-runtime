@@ -178,6 +178,56 @@ describe('clickable areas', () => {
     expect(hoverLayer(odd)!.dataset.placement).toBe('bottom-left');
   });
 
+  it.each([
+    ['above', { bottom: '100%', left: '50%' }, 'translate(-50%, 0)'],
+    ['below', { top: '100%', left: '50%' }, 'translate(-50%, 0)'],
+    ['left-of', { right: '100%', top: '50%' }, 'translate(0, -50%)'],
+    ['right-of', { left: '100%', top: '50%' }, 'translate(0, -50%)'],
+  ] as const)('place the label outside the box: %s', (placement, edge, centred) => {
+    const { wrapper } = renderDoc([
+      area({ actions: OPEN_BOOSTER, hoverLabel: 'Open', hoverLabelPlacement: placement }),
+    ]);
+    fireEvent.mouseEnter(wrapper);
+    expect(hoverLayer(wrapper)!.dataset.placement).toBe(placement);
+    const label = screen.getByText('Open');
+    // Out of the layer's flow, against the named edge, centred along it.
+    expect(label.style.position).toBe('absolute');
+    for (const [side, value] of Object.entries(edge)) {
+      expect(label.style.getPropertyValue(side)).toBe(value);
+    }
+    expect(label.style.transform).toBe(centred);
+    // It lies over its neighbours, so it is lifted over the nodes that follow.
+    expect(label.style.zIndex).toBe('1');
+    expect(label.style.pointerEvents).toBe('none');
+  });
+
+  it('label a control that writes without covering it (a hover group of one)', () => {
+    const { container } = renderDoc([
+      {
+        id: 'write',
+        type: 'pv-button',
+        props: {
+          pv: 'DEV:1:Set',
+          label: 'Zero',
+          pressValue: 0,
+          hoverGroups: ['write'],
+          hoverLabel: 'writes DEV:1:Set = 0',
+          hoverLabelPlacement: 'above',
+        },
+        geometry: { x: 20, y: 100, width: 80, height: 30 },
+      },
+    ]);
+    const wrapper = container.querySelector<HTMLElement>('[data-node-id="write"]')!;
+    expect(screen.queryByText('writes DEV:1:Set = 0')).toBeNull();
+    fireEvent.mouseEnter(wrapper);
+    const label = screen.getByText('writes DEV:1:Set = 0');
+    expect(label.style.position).toBe('absolute');
+    expect(label.style.bottom).toBe('100%');
+    // The button under the layer is still what a press reaches.
+    expect(wrapper.querySelector('button')).not.toBeNull();
+    expect(hoverLayer(wrapper)!.style.pointerEvents).toBe('none');
+  });
+
   it('still open their target on click', async () => {
     const host = makeHost();
     const { wrapper } = renderDoc([area({ actions: OPEN_BOOSTER, hoverLabel: 'Open' })], host);
