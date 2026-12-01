@@ -67,6 +67,10 @@ const gate: WriteGateService = {
     const kind = answer;
     return all.map(() => ({
       outcome: kind,
+      row:
+        kind === 'confirmed' || kind === 'mismatch' || kind === 'unconfirmed'
+          ? kind
+          : 'client-unknown',
       code: null,
       status: null,
       detail: kind,

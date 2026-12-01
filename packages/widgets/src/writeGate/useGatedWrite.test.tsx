@@ -27,7 +27,9 @@ function firePointer(target: EventTarget, type: string, pointerId: number) {
 }
 
 function outcome(kind: WriteOutcomeKind): WriteOutcome {
-  return { outcome: kind, code: null, status: null, detail: kind, coalesced: false };
+  const row =
+    kind === 'confirmed' || kind === 'mismatch' || kind === 'unconfirmed' ? kind : 'client-unknown';
+  return { outcome: kind, row, code: null, status: null, detail: kind, coalesced: false };
 }
 
 interface Run {

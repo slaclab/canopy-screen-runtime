@@ -23,8 +23,20 @@ import { GUARD_MS, GUARD_NOTICE, createWriteGuard } from './guard.js';
 const TARGET_CHANGED = 'the control target or its write state changed; nothing written';
 const WRITES_CHANGED_SIM = 'the write state of Simulator changed; nothing written';
 
+/** A row a test outcome of this kind can carry: its own row, or a generic one. */
+function rowOf(kind: WriteOutcome['outcome'], detail: string): WriteOutcome['row'] {
+  if (kind === 'confirmed' || kind === 'mismatch' || kind === 'unconfirmed') return kind;
+  if (kind === 'refused') return 'connector-refused';
+  // The write-state row names the target in its text; the target row has fixed text.
+  if (kind === 'target_changed') {
+    return detail === TARGET_CHANGED ? 'target-changed' : 'write-state-changed';
+  }
+  if (kind === 'switch_in_progress') return 'connector-switch-in-progress';
+  return 'client-unknown';
+}
+
 function outcome(kind: WriteOutcomeKind, detail: string = kind, coalesced = false): WriteOutcome {
-  return { outcome: kind, code: null, status: null, detail, coalesced };
+  return { outcome: kind, row: rowOf(kind, detail), code: null, status: null, detail, coalesced };
 }
 
 interface Sent {
@@ -1738,6 +1750,7 @@ describe('gate.run — an open dialog and the write statement', () => {
     f.st.answers = [
       {
         outcome: 'refused',
+        row: 'connector-refused',
         code: 'pv_write_refused',
         status: 403,
         detail: row3a,

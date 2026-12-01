@@ -249,7 +249,12 @@ test.describe('host stylesheet mechanics', () => {
   const scenarios: { scenario: HostScenario; cleared: boolean; text: RegExp }[] = [
     { scenario: '404', cleared: true, text: /^canopy: host stylesheet did not load/ },
     { scenario: 'empty-200', cleared: true, text: /^canopy: host stylesheet did not load/ },
-    { scenario: 'wrong-major', cleared: false, text: /contract version 2; expected 1\.x/ },
+    {
+      scenario: 'wrong-major',
+      cleared: false,
+      // The version is read per theme, and the warning names the theme it was read for.
+      text: new RegExp(`contract version 2 for theme ${DARK}; expected 1\\.x$`),
+    },
   ];
   for (const { scenario, cleared, text } of scenarios) {
     test(`a ${scenario} host sheet logs exactly one canopy warning`, async ({

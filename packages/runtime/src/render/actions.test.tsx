@@ -140,6 +140,7 @@ describe('widget actions', () => {
         runs.push([...writes]);
         return writes.map(() => ({
           outcome: 'confirmed' as const,
+          row: 'confirmed' as const,
           code: null,
           status: null,
           detail: 'written',
@@ -211,6 +212,7 @@ describe('widget actions', () => {
           options.push(rest.length === 0 ? undefined : rest[0]);
           return writes.map(() => ({
             outcome: 'confirmed' as const,
+            row: 'confirmed' as const,
             code: null,
             status: null,
             detail: 'written',
@@ -269,6 +271,7 @@ describe('widget actions', () => {
           runs.push({ writes: [...writes], options: rest[0] });
           return writes.map(() => ({
             outcome: 'confirmed' as const,
+            row: 'confirmed' as const,
             code: null,
             status: null,
             detail: 'written',
@@ -463,6 +466,7 @@ describe('widget actions', () => {
           if (answer === 'declined') return 'declined';
           return writes.map(() => ({
             outcome: 'confirmed' as const,
+            row: 'confirmed' as const,
             code: null,
             status: null,
             detail: 'written',

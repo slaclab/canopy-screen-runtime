@@ -264,6 +264,7 @@ function counted(o: WriteOutcome): boolean {
 function localOutcome(o: SdkWriteOutcome): WriteOutcome {
   return {
     outcome: o.outcome,
+    row: o.row,
     code: o.code,
     status: o.status,
     detail: o.detail,
@@ -669,7 +670,15 @@ export function createWriteGate(
     }
     return reason === null
       ? null
-      : { outcome: 'refused', code: null, status: null, detail: reason, coalesced: false };
+      : {
+          outcome: 'refused',
+          // The row a local service gives a write it refuses itself.
+          row: 'connector-refused',
+          code: null,
+          status: null,
+          detail: reason,
+          coalesced: false,
+        };
   }
 
   async function send(

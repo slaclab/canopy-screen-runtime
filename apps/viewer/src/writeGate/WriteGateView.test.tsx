@@ -47,8 +47,17 @@ const { armAgentGuard, GUARD_NOTICE } = await import('./guard.js');
 type WriteBackend = import('./gate.js').WriteBackend;
 type ScreenWriteGate = import('./gate.js').ScreenWriteGate;
 
+/** A row a test outcome of this kind can carry: its own row, or a generic one. */
+function rowOf(kind: WriteOutcome['outcome']): WriteOutcome['row'] {
+  if (kind === 'confirmed' || kind === 'mismatch' || kind === 'unconfirmed') return kind;
+  if (kind === 'refused') return 'connector-refused';
+  if (kind === 'target_changed') return 'target-changed';
+  if (kind === 'switch_in_progress') return 'connector-switch-in-progress';
+  return 'client-unknown';
+}
+
 function outcome(kind: WriteOutcomeKind, detail: string = kind, coalesced = false): WriteOutcome {
-  return { outcome: kind, code: null, status: null, detail, coalesced };
+  return { outcome: kind, row: rowOf(kind), code: null, status: null, detail, coalesced };
 }
 
 let confirm = true;
