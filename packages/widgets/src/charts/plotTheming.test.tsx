@@ -177,6 +177,16 @@ describe('WaveformPlot chrome', () => {
     expect(o.legend.textStyle).toEqual({ fontSize: 9, color: PLOT_COLORS.text });
   });
 
+  it('leaves room under the x tick labels for the legend of more than one curve', () => {
+    render(<Wave {...base} props={{ ...props, curves: props.curves.slice(0, 1) }} />);
+    const single = lastOf().option as Obj;
+    expect(single.legend).toBeUndefined();
+    render(<Wave {...base} props={props} />);
+    const many = lastOf().option as Obj;
+    expect(many.legend.bottom).toBe(0);
+    expect(many.grid.bottom).toBe(single.grid.bottom + many.legend.height);
+  });
+
   it('pins emphasis to the series colour and passes role strings through', () => {
     render(<Wave {...base} props={props} />);
     const o = lastOf().option as Obj;
