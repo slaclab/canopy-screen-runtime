@@ -38,6 +38,7 @@ let pending: Array<(o: WriteOutcome[]) => void> | null;
 
 const confirmed = (): WriteOutcome => ({
   outcome: 'confirmed',
+  row: 'confirmed',
   code: null,
   status: null,
   detail: 'written',

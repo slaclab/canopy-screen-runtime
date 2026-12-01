@@ -270,7 +270,9 @@ describe('dispatchActions', () => {
 });
 
 function outcome(kind: WriteOutcomeKind, coalesced = false): WriteOutcome {
-  return { outcome: kind, code: null, status: null, detail: kind, coalesced };
+  const row =
+    kind === 'confirmed' || kind === 'mismatch' || kind === 'unconfirmed' ? kind : 'client-unknown';
+  return { outcome: kind, row, code: null, status: null, detail: kind, coalesced };
 }
 
 /**

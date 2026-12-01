@@ -13,8 +13,17 @@ import type { WriteBackend } from './gate.js';
 const ORIGIN = { screen: 'demo/set', rev: 'r1' };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
+/** A row a test outcome of this kind can carry: its own row, or a generic one. */
+function rowOf(kind: WriteOutcome['outcome']): WriteOutcome['row'] {
+  if (kind === 'confirmed' || kind === 'mismatch' || kind === 'unconfirmed') return kind;
+  if (kind === 'refused') return 'connector-refused';
+  if (kind === 'target_changed') return 'target-changed';
+  if (kind === 'switch_in_progress') return 'connector-switch-in-progress';
+  return 'client-unknown';
+}
+
 function outcome(kind: WriteOutcome['outcome'], detail: string = kind): WriteOutcome {
-  return { outcome: kind, code: null, status: null, detail, coalesced: false };
+  return { outcome: kind, row: rowOf(kind), code: null, status: null, detail, coalesced: false };
 }
 
 function setup(answers: Array<WriteOutcome | Error>, confirmWrites = false) {
