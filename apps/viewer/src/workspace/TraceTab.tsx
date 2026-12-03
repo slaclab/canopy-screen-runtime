@@ -30,8 +30,10 @@
 //               (IntersectionObserver ignores CSS visibility, so the showing
 //               flag is what keeps a hidden frame from counting as seen.)
 //   protocol    parent -> Trace: canopy:trace-visibility {visible} and
-//               canopy:trace-theme {mode, theme}, sent on canopy:trace-ready and on
-//               every change. Trace -> parent: canopy:trace-ready and
+//               canopy:trace-theme {mode, theme, series?}, sent on canopy:trace-ready and
+//               on every change. `series` is the host theme's series colours
+//               (hostSeries.ts), present only while the document is hosted and at
+//               least one resolves. Trace -> parent: canopy:trace-ready and
 //               canopy:trace-query {query} and canopy:trace-open {tool, query}
 //               (both strings, else dropped) and canopy:quick-open (no payload;
 //               asks the page to open the quick-open palette). Messages are accepted only from the
@@ -48,6 +50,7 @@ import type { CSSProperties } from 'react';
 import { HOST_THEME_ID } from '@slaclab/canopy-shell';
 import type { ThemeName } from '../config.js';
 import { useHostCapabilities } from './host/hostCapabilities.js';
+import { hostSeries, traceSeries } from './hostSeries.js';
 import { DEFAULT_TOOL, toolSpec, withoutViewerParams } from './tools.js';
 import { SAVE_VIEW, TOOL_ACTIONS, parseToolActions, toolActionsStore } from './toolActionsStore.js';
 import type { ToolActionsStore } from './toolActionsStore.js';
@@ -133,6 +136,12 @@ function documentVisible(): boolean {
 
 function postTo(iframe: HTMLIFrameElement | null, message: Record<string, unknown>): void {
   iframe?.contentWindow?.postMessage(message, window.location.origin);
+}
+
+/** Post canopy:trace-theme, with the series colours in effect at the frame when there are any. */
+function postTheme(iframe: HTMLIFrameElement | null, mode: ThemeName, theme: string): void {
+  const series = traceSeries(hostSeries(iframe));
+  postTo(iframe, { type: TRACE_THEME, mode, theme, ...(series && { series }) });
 }
 
 const BASE_STYLE: CSSProperties = { border: 0, width: '100%', height: '100%', display: 'block' };
@@ -256,7 +265,7 @@ export function TraceTab({
   }, [visible]);
 
   useEffect(() => {
-    postTo(iframeRef.current, { type: TRACE_THEME, mode, theme: id });
+    postTheme(iframeRef.current, mode, id);
   }, [mode, id]);
 
   useEffect(() => {
@@ -274,7 +283,7 @@ export function TraceTab({
       if (type === TRACE_READY) {
         const { visible: v, mode: m, id: t } = latest.current;
         postTo(iframeRef.current, { type: TRACE_VISIBILITY, visible: v });
-        postTo(iframeRef.current, { type: TRACE_THEME, mode: m, theme: t });
+        postTheme(iframeRef.current, m, t);
       } else if (type === TRACE_QUERY && latest.current.isValidQuery(reported)) {
         latest.current.onQuery(reported);
       } else if (
