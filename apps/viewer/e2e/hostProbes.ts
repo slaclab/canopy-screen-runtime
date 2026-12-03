@@ -9,6 +9,7 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import type {
+  ContractTokens,
   HostFixture,
   HostProbes,
   ProbeRow,
@@ -22,6 +23,10 @@ const readJson = <T>(file: string): T =>
 
 export const hostProbes = readJson<HostProbes>('hostProbes.json');
 export const hostFixture = readJson<HostFixture>('host.json');
+/** The contract's names and their Carbon fallback per zone (the shell's tokens.json). */
+export const hostTokens = JSON.parse(
+  readFileSync(require.resolve('@slaclab/canopy-shell/tokens.json'), 'utf8')
+) as ContractTokens;
 /** The app a row runs in: its own `app`, else `defaults.app`. */
 const defaultApp = (hostProbes.defaults as { app?: string }).app;
 /**

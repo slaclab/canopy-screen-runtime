@@ -259,6 +259,96 @@ describe('TraceTab src', () => {
   });
 });
 
+describe('TraceTab series colours', () => {
+  const SERIES = ['rgb(79, 209, 197)', 'rgb(245, 158, 11)', 'rgb(34, 197, 94)'];
+
+  // jsdom resolves no custom property: the tab's container declares three series names,
+  // and a probe's computed colour is its inline one.
+  function stubCascade(names: Record<string, string>) {
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+      if (el instanceof HTMLSpanElement) {
+        return { color: el.style.color } as unknown as CSSStyleDeclaration;
+      }
+      if (el instanceof HTMLDivElement) {
+        return {
+          getPropertyValue: (name: string) => names[name] ?? '',
+        } as unknown as CSSStyleDeclaration;
+      }
+      return real(el, pseudo);
+    });
+    vi.stubGlobal('CSS', { supports: () => true });
+  }
+
+  beforeEach(() => {
+    stubCascade({
+      '--canopy-series-1': SERIES[0],
+      '--canopy-series-2': SERIES[1],
+      '--canopy-series-3': SERIES[2],
+    });
+  });
+
+  afterEach(() => {
+    delete document.documentElement.dataset.canopyHost;
+  });
+
+  it('sends the series colours with the theme while hosted, on change and on ready', () => {
+    document.documentElement.dataset.canopyHost = '';
+    const { rerender, postSpy, frame } = renderTab({ mode: 'dark', theme: 'desy-dark' });
+    const want = {
+      type: TRACE_THEME,
+      mode: 'dark',
+      theme: 'retro-dark',
+      series: { light: SERIES, dark: SERIES },
+    };
+    postSpy.mockClear();
+    rerender({ theme: 'retro-dark' });
+    expect(postSpy).toHaveBeenCalledWith(want, window.location.origin);
+    postSpy.mockClear();
+    sendFrom(frame, { type: TRACE_READY });
+    expect(postSpy).toHaveBeenCalledWith(want, window.location.origin);
+  });
+
+  it('reads the colours again on every theme change', () => {
+    document.documentElement.dataset.canopyHost = '';
+    const { rerender, postSpy } = renderTab({ mode: 'dark', theme: 'dark' });
+    stubCascade({ '--canopy-series-1': 'rgb(10, 143, 140)' });
+    postSpy.mockClear();
+    rerender({ mode: 'light', theme: 'light' });
+    expect(postSpy).toHaveBeenCalledWith(
+      {
+        type: TRACE_THEME,
+        mode: 'light',
+        theme: 'light',
+        series: { light: ['rgb(10, 143, 140)'], dark: ['rgb(10, 143, 140)'] },
+      },
+      window.location.origin
+    );
+  });
+
+  it('sends no series while standalone', () => {
+    const { postSpy, frame } = renderTab({ mode: 'dark' });
+    postSpy.mockClear();
+    sendFrom(frame, { type: TRACE_READY });
+    expect(postSpy).toHaveBeenCalledWith(
+      { type: TRACE_THEME, mode: 'dark', theme: 'dark' },
+      window.location.origin
+    );
+  });
+
+  it('sends no series while hosted when no series name resolves', () => {
+    document.documentElement.dataset.canopyHost = '';
+    stubCascade({});
+    const { postSpy, frame } = renderTab({ mode: 'dark' });
+    postSpy.mockClear();
+    sendFrom(frame, { type: TRACE_READY });
+    expect(postSpy).toHaveBeenCalledWith(
+      { type: TRACE_THEME, mode: 'dark', theme: 'dark' },
+      window.location.origin
+    );
+  });
+});
+
 describe('TraceTab hiding', () => {
   it('stays mounted and is hidden with visibility:hidden + absolute when not showing', () => {
     const { iframe, rerender, container } = renderTab();

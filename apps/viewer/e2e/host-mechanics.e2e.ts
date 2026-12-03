@@ -21,6 +21,9 @@
 //   * the Trace iframe src carries the concrete id and one embedded=true, also
 //     when the ?theme= input tries to inject its own query pairs, and a later
 //     flip reaches the Trace frame as canopy:trace-theme {mode, theme};
+//   * a hosted Trace tab receives the host theme's six series colours, resolved,
+//     as `series` with the theme and again on a flip (the Carbon fallback for
+//     a theme id the host sheet does not style); a standalone one receives none;
 //   * the ScreenTree menu renders inside the anchor and takes host values;
 //   * the write dialog is visible, its decline button differs from its
 //     container and the confirm label lies inside its button;
@@ -46,6 +49,7 @@ import {
   checkRow,
   hostFixture,
   hostProbes,
+  hostTokens,
   pageFor,
   readHostValues,
   runSetups,
@@ -496,6 +500,28 @@ function traceReceived(page: Page) {
   });
 }
 
+/** `#rrggbb` as the rgb() a computed colour serialises to. */
+function rgb(hex: string): string {
+  const n = Number.parseInt(hex.slice(1), 16);
+  return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`;
+}
+
+const SERIES_SLOTS = [1, 2, 3, 4, 5, 6];
+
+/** The `series` of canopy:trace-theme for six hex colours: the same list for both modes. */
+function seriesOf(hexes: string[]) {
+  const colours = hexes.map(rgb);
+  return { light: colours, dark: colours };
+}
+
+/** The series a synthetic host theme sets. */
+const hostSeries = (id: string) =>
+  seriesOf(SERIES_SLOTS.map((n) => hostFixture.themes[id].values[`series-${n}`]));
+
+/** The contract's own series colours in a Carbon zone: what a theme the host does not style gets. */
+const carbonSeries = (zone: string) =>
+  seriesOf(SERIES_SLOTS.map((n) => hostTokens.names[`series-${n}`].literals[zone]));
+
 function probeId(name: string): string {
   return `${name}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -536,18 +562,72 @@ test.describe('host theme into the Trace tab', () => {
     expect(src).toContain('theme=desy-dark');
     await expect
       .poll(async () => (await traceReceived(page)).stub)
-      .toContainEqual({ type: 'canopy:trace-theme', mode: 'dark', theme: 'desy-dark' });
+      .toContainEqual({
+        type: 'canopy:trace-theme',
+        mode: 'dark',
+        theme: 'desy-dark',
+        series: carbonSeries('g100'),
+      });
 
     await postTheme(page, 'retro-dark');
     await expect(page.locator(`.viewer-embed${ANCHOR}`)).toHaveAttribute(
       'data-theme',
       'retro-dark'
     );
-    const want = { type: 'canopy:trace-theme', mode: 'dark', theme: 'retro-dark' };
+    const want = {
+      type: 'canopy:trace-theme',
+      mode: 'dark',
+      theme: 'retro-dark',
+      series: carbonSeries('g100'),
+    };
     await expect.poll(async () => (await traceReceived(page)).stub).toContainEqual(want);
     expect((await traceReceived(page)).messages).toContainEqual(want);
     // The flip never reloads the frame.
     expect(await iframe.getAttribute('src')).toBe(src);
+  });
+
+  test("a hosted Trace tab receives the host theme's series colours, and new ones on a flip", async ({
+    page,
+  }) => {
+    const id = probeId('series');
+    await captureMessages(page);
+    await seedTraceTab(page, `pv=PROBE:${id}&range=-1h`);
+    await installHost(page, { sheets: 'synthetic' });
+    await goto(page)(`/embed/?embedded=true&theme=${DARK}`);
+    await expect(page.frameLocator('iframe.workspace-trace').locator('#probe')).toHaveText(id);
+    await expect
+      .poll(async () => (await traceReceived(page)).stub)
+      .toContainEqual({
+        type: 'canopy:trace-theme',
+        mode: 'dark',
+        theme: DARK,
+        series: hostSeries(DARK),
+      });
+
+    await postTheme(page, LIGHT);
+    await expect
+      .poll(async () => (await traceReceived(page)).stub)
+      .toContainEqual({
+        type: 'canopy:trace-theme',
+        mode: 'light',
+        theme: LIGHT,
+        series: hostSeries(LIGHT),
+      });
+  });
+
+  test('a standalone Trace tab receives no series colours', async ({ page }) => {
+    const id = probeId('standalone');
+    await captureMessages(page);
+    await seedTraceTab(page, `pv=PROBE:${id}&range=-1h`);
+    await goto(page)('/embed/?embedded=true&theme=dark');
+    await expect(page.frameLocator('iframe.workspace-trace').locator('#probe')).toHaveText(id);
+    await expect
+      .poll(async () => (await traceReceived(page)).stub)
+      .toContainEqual({ type: 'canopy:trace-theme', mode: 'dark', theme: 'dark' });
+    const themes = (await traceReceived(page)).stub.filter(
+      (m) => (m as { type?: string }).type === 'canopy:trace-theme'
+    );
+    expect(themes.filter((m) => 'series' in (m as object))).toEqual([]);
   });
 });
 
