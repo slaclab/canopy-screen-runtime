@@ -1,6 +1,7 @@
 /* The tile bar and its right-hand actions. Every selector is anchored on
    the bar's own classes: the browser clones a dragged tab for the drag ghost, so a rule
-   scoped under the dock root would not reach it. No rule targets dockview's own elements
+   scoped under the dock root would not reach it. The one ancestor a rule may name is the
+   host gate on <html>, which the clone's document carries too. No rule targets dockview's own elements
    (the adapter hides dockview's tabs with inline styles). Nothing here floats or makes a
    stacking context.
 
@@ -119,6 +120,40 @@
 .canopy-tile-bar__close:hover {
   background: var(--canopy-accent-tint);
   color: var(--canopy-text-primary);
+}
+
+/* Under a host stylesheet (the gate, data-canopy-host on <html>) the tab widths, the icon
+   size and the focused bar's accent follow the host contract's tile-bar names. A standalone
+   page keeps the lengths above: the contract's standalone literals for bar-icon and
+   tab-underline (14px, 2px) are not this bar's (12px, 1px). Each fallback is the standalone
+   length, for a hosted page whose contract sheet is missing. */
+html[data-canopy-host] .canopy-tile-bar__tab {
+  min-width: var(--canopy-tab-min-w, 6rem);
+  max-width: min(var(--canopy-tab-max-w, 13.75rem), 100%);
+}
+
+html[data-canopy-host] .canopy-tile-bar__grip svg,
+html[data-canopy-host] .canopy-tile-bar__close svg {
+  width: var(--canopy-bar-icon, 12px);
+  height: var(--canopy-bar-icon, 12px);
+}
+
+/* The focused bar's accent is tab-underline thick: the 1px bottom hairline and, above it, a
+   band of the rest. The band is drawn over the tabs and takes no room, so the bar's content
+   does not move when the focus moves to another tile. */
+html[data-canopy-host] .canopy-tile-bar--focused {
+  position: relative;
+}
+
+html[data-canopy-host] .canopy-tile-bar--focused::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: max(0px, calc(var(--canopy-tab-underline, 1px) - 1px));
+  background: var(--canopy-accent);
+  pointer-events: none;
 }
 
 /* The right header actions: the showing tab's controls, then the window menu slot. They are
