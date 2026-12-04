@@ -361,7 +361,8 @@ const TYPE_MAP: Record<string, TypeMapEntry> = {
   },
   // Scalar PVs gathered into arrays: each curve lists one channel per sample.
   // `xValues` gives each sample slot its place on the x axis; without it the
-  // samples stand at equal steps.
+  // samples stand at equal steps. `xRange` (`[lowest, highest]`) fixes the x
+  // axis of a plot with `xValues`.
   'pv-array-plot': {
     type: 'PVArrayPlot',
     map: (ir, p) => {
@@ -370,10 +371,11 @@ const TYPE_MAP: Record<string, TypeMapEntry> = {
       put(p, 'yAxes', ir.yAxes);
       put(p, 'xLabels', ir.xLabels);
       put(p, 'xValues', ir.xValues);
+      put(p, 'xRange', ir.xRange);
       put(p, 'mode', str(ir.mode));
       put(p, 'scale', num(ir.scale));
     },
-    consumes: ['title', 'curves', 'yAxes', 'xLabels', 'xValues', 'mode', 'scale'],
+    consumes: ['title', 'curves', 'yAxes', 'xLabels', 'xValues', 'xRange', 'mode', 'scale'],
   },
   // Scatter/XY curves (PyDM-shaped): each curve pairs an x and a y channel.
   'xy-plot': {

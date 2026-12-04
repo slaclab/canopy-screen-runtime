@@ -23,7 +23,8 @@ vi.mock('echarts-for-react', () => ({
   },
 }));
 
-const { PVArrayPlot, toScalarSample } = await import('./PVArrayPlot.js');
+const { PVArrayPlot, PLOT_AREA_LEFT, PLOT_AREA_RIGHT, toScalarSample, xRangeOf } =
+  await import('./PVArrayPlot.js');
 const Plot = PVArrayPlot as React.FC<WidgetRendererProps>;
 
 function renderPlot(props: Record<string, unknown>) {
@@ -231,6 +232,91 @@ describe('PVArrayPlot', () => {
     }
   });
 
+  it('spans exactly the stated xRange, whatever the x values are', () => {
+    pvs['H1'] = { connected: true, value: 1 };
+    pvs['H2'] = { connected: true, value: 2 };
+    const { container } = renderPlot({
+      xLabels: ['s (m)'],
+      xValues: [20, 35],
+      xRange: [0, 100],
+      curves: [{ name: 'H', y_channels: ['H1', 'H2'] }],
+    });
+    const option = lastOption();
+    expect(option.xAxis.type).toBe('value');
+    expect(option.xAxis.min).toBe(0);
+    expect(option.xAxis.max).toBe(100);
+    // The axis is not widened to hold an edge bar whole.
+    expect(option.xAxis.containShape).toBe(false);
+    // The samples keep their places; only the axis is fixed.
+    expect(option.series[0].data).toEqual([
+      [20, 1],
+      [35, 2],
+    ]);
+    const root = container.querySelector('[data-plot-values]')!;
+    expect(JSON.parse(root.getAttribute('data-plot-x-range')!)).toEqual([0, 100]);
+  });
+
+  it('keeps the plot area at its stated left and right margins under an xRange', () => {
+    renderPlot({
+      title: 'T',
+      xLabels: ['a long name for the x axis'],
+      yAxes: [{ label: 'a long name for the y axis' }],
+      xValues: [1, 2],
+      xRange: [0, 3],
+      curves: [
+        { name: 'A', y_channels: ['A1', 'A2'] },
+        { name: 'B', y_channels: ['B1', 'B2'] },
+      ],
+    });
+    const option = lastOption();
+    expect(option.grid.left).toBe(PLOT_AREA_LEFT);
+    expect(option.grid.right).toBe(PLOT_AREA_RIGHT);
+    // Labels and names never move the left or right edge: the bounds they are
+    // held inside lie far outside the box on both sides.
+    expect(option.grid.outerBounds.left).toBeLessThan(-1000);
+    expect(option.grid.outerBounds.right).toBeLessThan(-1000);
+    expect(option.grid.outerBounds.top).toBe(0);
+    expect(option.grid.outerBounds.bottom).toBe(0);
+    // The x axis name stands under the axis, not past its right end.
+    expect(option.xAxis.nameLocation).toBe('middle');
+    // The y axis name starts at the box's left edge, not centred over the axis.
+    expect(option.yAxis.nameTextStyle.align).toBe('left');
+    expect(option.yAxis.nameTextStyle.padding).toEqual([0, 0, 0, -PLOT_AREA_LEFT]);
+  });
+
+  it('picks its own x range, laid out as before, without a usable xRange', () => {
+    for (const xRange of [undefined, [], [1], [5, 5], [9, 2], ['a', 3], 'nope', [0, Infinity]]) {
+      const { container } = renderPlot({
+        xValues: [1, 2],
+        xRange,
+        curves: [{ name: 'I', y_channels: ['I1', 'I2'] }],
+      });
+      const option = lastOption();
+      expect(option.xAxis.type).toBe('value');
+      expect(option.xAxis.scale).toBe(true);
+      expect(option.xAxis).not.toHaveProperty('min');
+      expect(option.xAxis).not.toHaveProperty('max');
+      expect(option.xAxis).not.toHaveProperty('nameLocation');
+      expect(option.xAxis).not.toHaveProperty('containShape');
+      expect(option.yAxis.nameTextStyle).not.toHaveProperty('align');
+      expect(option.grid).not.toHaveProperty('outerBounds');
+      expect(container.querySelector('[data-plot-x-range]')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('ignores an xRange without xValues: samples at equal steps have no x to span', () => {
+    const { container } = renderPlot({
+      xRange: [0, 100],
+      curves: [{ name: 'J', y_channels: ['J1', 'J2'] }],
+    });
+    const option = lastOption();
+    expect(option.xAxis.type).toBe('category');
+    expect(option.xAxis).not.toHaveProperty('min');
+    expect(option.grid).not.toHaveProperty('outerBounds');
+    expect(container.querySelector('[data-plot-x-range]')).toBeNull();
+  });
+
   it('renders an empty plot for absent or malformed curves', () => {
     const { container } = renderPlot({ curves: 'nope' });
     expect(plotValues(container)).toEqual({});
@@ -252,5 +338,26 @@ describe('toScalarSample', () => {
     [null, null],
   ] as const)('%j -> %j', (input, expected) => {
     expect(toScalarSample(input)).toBe(expected);
+  });
+});
+
+describe('xRangeOf', () => {
+  it.each([
+    [
+      [0, 100],
+      [0, 100],
+    ],
+    [
+      ['-2.5', 4],
+      [-2.5, 4],
+    ],
+    [[0, 100, 200], undefined],
+    [[100, 0], undefined],
+    [[1, 1], undefined],
+    [[null, 1], undefined],
+    [{ min: 0, max: 1 }, undefined],
+    [undefined, undefined],
+  ] as const)('%j -> %j', (input, expected) => {
+    expect(xRangeOf(input)).toEqual(expected);
   });
 });

@@ -192,6 +192,14 @@
       "schemaVersion": "1.1"
     },
     {
+      "id": "array-plot-x-range",
+      "kind": "ir",
+      "title": "Array Plot X Range",
+      "category": "drafts",
+      "path": "array-plot-x-range.screen.json",
+      "schemaVersion": "1.1"
+    },
+    {
       "id": "plot-theming",
       "kind": "ir",
       "title": "Plot Theming",
