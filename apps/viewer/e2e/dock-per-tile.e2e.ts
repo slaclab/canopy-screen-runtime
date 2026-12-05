@@ -187,11 +187,6 @@ async function expectFocused(page: Page, key: string): Promise<void> {
 }
 
 /**
- * Focuses `key`'s tile the way an operator does, a click on its tab in its
- * tile's bar, on a visible part of it: in a narrow tile the tab is squeezed and
- * the bar's right actions overlap the rest of its box.
- */
-/**
  * Steps `key`'s tile to 100% with − / +: a manual zoom of that screen alone
  * (the 100% button would pick the display mode of every screen).
  */
@@ -204,23 +199,45 @@ async function stepTo100(page: Page, key: string): Promise<void> {
   throw new Error(`${key} did not reach 100%`);
 }
 
+/**
+ * Focuses `key`'s tile the way an operator does, a click on its tab in its
+ * tile's bar, on a visible part of it: in a narrow tile the tab is squeezed and
+ * the bar's right actions overlap the rest of its box.
+ */
 async function focusTile(page: Page, key: string): Promise<void> {
   const tab = await tabOf(page, key);
-  const visibleX = () =>
+  // Where to click, with the tab's place at that moment: the first point of
+  // the tab that is a pointer target and not one of its buttons (a click on
+  // its close button would close the tab, not focus the tile).
+  const target = () =>
     tab.evaluate((el) => {
       const r = el.getBoundingClientRect();
       for (let dx = 2; dx < r.width - 1; dx += 2) {
         const at = document.elementFromPoint(r.left + dx, r.top + r.height / 2);
-        if (at !== null && el.contains(at)) return dx;
+        if (at !== null && el.contains(at) && at.closest('button') === null) {
+          return JSON.stringify({ dx, left: r.left, top: r.top, width: r.width, height: r.height });
+        }
       }
       return null;
     });
+  // The point is taken only once it holds across two animation frames. While
+  // the dock is still laying out (after a print, say) the tab moves, and a
+  // point measured then lies somewhere else by the time of the click.
+  let last: string | null = null;
   await expect
-    .poll(visibleX, { message: `some part of ${key}'s tab is a pointer target` })
-    .not.toBeNull();
-  const x = await visibleX();
-  const box = (await tab.boundingBox())!;
-  await tab.click({ position: { x: x!, y: box.height / 2 } });
+    .poll(
+      async () => {
+        await frames(page);
+        const now = await target();
+        const still = now !== null && now === last;
+        last = now;
+        return still;
+      },
+      { message: `${key}'s tab holds still with a part of it a pointer target` }
+    )
+    .toBe(true);
+  const { dx, height } = JSON.parse(last!) as { dx: number; height: number };
+  await tab.click({ position: { x: dx, y: height / 2 } });
   await expectFocused(page, key);
 }
 
