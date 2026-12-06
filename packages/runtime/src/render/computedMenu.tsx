@@ -13,7 +13,8 @@ import { substituteMacros } from '../macros.js';
 import { resolveRole } from '../theme/resolveRoles.js';
 import { SchemeContext } from '../theme/schemeContext.js';
 import { nodeChannelSources } from './collectPVs.js';
-import { HOST, HostPortal } from './popupMenu.js';
+import { useHoverDetailsEntry } from './hoverDetails.js';
+import { CHECK_MARK, HOST, HostPortal } from './popupMenu.js';
 import type { MenuAnchor } from './popupMenu.js';
 import {
   EDGE,
@@ -21,6 +22,7 @@ import {
   HINT,
   ITEM,
   MENU,
+  MENU_ITEMS,
   NAME,
   PvMenu,
   RULE,
@@ -109,6 +111,8 @@ interface Entry {
   readonly label: string;
   readonly hint?: string;
   readonly run: (() => void) | undefined;
+  /** A setting the entry switches: shown with a check mark while true. */
+  readonly checked?: boolean;
 }
 
 export function ComputedMenu(props: {
@@ -146,9 +150,7 @@ function ComputedBody({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') close();
       else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        const all = [
-          ...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? []),
-        ];
+        const all = [...(ref.current?.querySelectorAll<HTMLElement>(MENU_ITEMS) ?? [])];
         if (all.length === 0) return;
         const step = e.key === 'ArrowDown' ? 1 : -1;
         const from = all.indexOf(document.activeElement as HTMLElement);
@@ -174,6 +176,7 @@ function ComputedBody({
       ? pv.value.toFixed(value.precision)
       : valueText(pv);
   const severity = SEVERITY[pv.connected ? Math.min(Math.max(pv.severity, 0), 3) : 4]!;
+  const hoverDetails = useHoverDetailsEntry();
   const groups: Entry[][] = [
     [
       { label: 'Copy value', run: pv.connected ? () => copyText(shown) : undefined },
@@ -194,6 +197,7 @@ function ComputedBody({
         ]
       : [],
     [{ label: `Inputs (${count})…`, run: openInputs }],
+    hoverDetails !== null ? [hoverDetails] : [],
   ].filter((group) => group.length > 0);
 
   const left = Math.max(EDGE, Math.min(anchor.x, window.innerWidth - WIDTH - EDGE));
@@ -241,7 +245,8 @@ function ComputedBody({
             <button
               key={entry.label}
               type="button"
-              role="menuitem"
+              role={entry.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+              aria-checked={entry.checked}
               disabled={entry.run === undefined}
               style={{
                 ...ITEM,
@@ -258,6 +263,7 @@ function ComputedBody({
             >
               <span style={{ whiteSpace: 'nowrap' }}>{entry.label}</span>
               {entry.hint !== undefined && <span style={HINT}>{entry.hint}</span>}
+              {entry.checked === true && <span aria-hidden="true">{CHECK_MARK}</span>}
             </button>
           ))}
         </div>

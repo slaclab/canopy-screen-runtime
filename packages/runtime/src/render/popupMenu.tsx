@@ -32,7 +32,12 @@ export interface MenuAnchor {
 export interface MenuItem {
   readonly label: string;
   readonly run: () => void;
+  /** A setting the item switches: shown with a check mark while true. */
+  readonly checked?: boolean;
 }
+
+/** The check mark of a menu item whose setting is on. */
+export const CHECK_MARK = '✓';
 
 const MENU_WIDTH = 180;
 const ITEM_HEIGHT = 30;
@@ -50,7 +55,9 @@ const MENU_STYLE: CSSProperties = {
   font: `13px/1.35 ${HOST.ui}`,
 };
 const ITEM_STYLE: CSSProperties = {
-  display: 'block',
+  display: 'flex',
+  justifyContent: 'space-between',
+  gap: 12,
   width: '100%',
   textAlign: 'left',
   padding: '5px 8px',
@@ -66,6 +73,8 @@ export function PopupMenu(props: {
   anchor: MenuAnchor;
   items: readonly MenuItem[];
   close: () => void;
+  /** The menu's accessible name. */
+  label?: string;
 }) {
   return (
     <HostPortal>
@@ -78,10 +87,12 @@ function MenuBody({
   anchor,
   items,
   close,
+  label,
 }: {
   anchor: MenuAnchor;
   items: readonly MenuItem[];
   close: () => void;
+  label?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -103,12 +114,13 @@ function MenuBody({
   const left = Math.min(anchor.x, window.innerWidth - MENU_WIDTH);
   const top = Math.min(anchor.y, window.innerHeight - (12 + ITEM_HEIGHT * items.length));
   return (
-    <div ref={ref} role="menu" style={{ ...MENU_STYLE, left, top }}>
+    <div ref={ref} role="menu" aria-label={label} style={{ ...MENU_STYLE, left, top }}>
       {items.map((item, i) => (
         <button
           key={i}
           type="button"
-          role="menuitem"
+          role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+          aria-checked={item.checked}
           style={{ ...ITEM_STYLE, background: hover === i ? HOST.hover : 'transparent' }}
           onMouseEnter={() => setHover(i)}
           onMouseLeave={() => setHover(null)}
@@ -120,7 +132,8 @@ function MenuBody({
             item.run();
           }}
         >
-          {item.label}
+          <span>{item.label}</span>
+          {item.checked === true && <span aria-hidden="true">{CHECK_MARK}</span>}
         </button>
       ))}
     </div>
