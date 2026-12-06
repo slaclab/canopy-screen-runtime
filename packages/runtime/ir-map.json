@@ -97,6 +97,7 @@
       "yAxes",
       "xLabels",
       "xValues",
+      "xRange",
       "mode",
       "scale"
     ],

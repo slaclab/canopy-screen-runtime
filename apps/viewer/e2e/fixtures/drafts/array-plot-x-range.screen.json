@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.1",
+  "kind": "screen",
+  "id": "array-plot-x-range",
+  "metadata": {
+    "title": "Array Plot X Range",
+    "source": {
+      "type": "hand-authored"
+    },
+    "size": {
+      "width": 420,
+      "height": 430
+    }
+  },
+  "macros": [],
+  "root": {
+    "id": "w-001",
+    "type": "absolute-canvas",
+    "props": {
+      "width": 420,
+      "height": 430
+    },
+    "geometry": {
+      "x": 0,
+      "y": 0,
+      "width": 420,
+      "height": 430
+    },
+    "children": [
+      {
+        "id": "w-line",
+        "type": "pv-array-plot",
+        "geometry": {
+          "x": 10,
+          "y": 10,
+          "width": 400,
+          "height": 200
+        },
+        "props": {
+          "title": "A title",
+          "mode": "line",
+          "xValues": [0, 25, 100],
+          "xRange": [0, 100],
+          "curves": [
+            {
+              "name": "A",
+              "color": "#ff0000",
+              "y_channels": [
+                "loc://x_range_a1?type=float&init=1234567.5",
+                "loc://x_range_a2?type=float&init=-2345678.25",
+                "loc://x_range_a3?type=float&init=3456789.125"
+              ]
+            },
+            {
+              "name": "B",
+              "color": "#00aa00",
+              "y_channels": [
+                "loc://x_range_b1?type=float&init=1",
+                "loc://x_range_b2?type=float&init=2",
+                "loc://x_range_b3?type=float&init=3"
+              ]
+            }
+          ],
+          "xLabels": ["a long name for the x axis, far wider than the right margin"],
+          "yAxes": [
+            {
+              "label": "a long name for the y axis"
+            }
+          ]
+        }
+      },
+      {
+        "id": "w-bar",
+        "type": "pv-array-plot",
+        "geometry": {
+          "x": 10,
+          "y": 220,
+          "width": 400,
+          "height": 200
+        },
+        "props": {
+          "title": "",
+          "mode": "bar",
+          "xValues": [20, 50, 80],
+          "xRange": [0, 100],
+          "curves": [
+            {
+              "name": "C",
+              "color": "#0000ff",
+              "y_channels": [
+                "loc://x_range_c1?type=float&init=1",
+                "loc://x_range_c2?type=float&init=2",
+                "loc://x_range_c3?type=float&init=3"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
