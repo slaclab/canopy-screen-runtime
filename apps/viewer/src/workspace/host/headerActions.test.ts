@@ -17,6 +17,8 @@ import {
   SAVE_COLLECTION_UNAVAILABLE,
   SAVE_VIEW_UNAVAILABLE,
   SEARCH_UNAVAILABLE,
+  HOVER_DETAILS_HIDDEN,
+  HOVER_DETAILS_SHOWN,
   SUB_SCREENS_HIDDEN,
   SUB_SCREENS_SHOWN,
   toolDoneMessage,
@@ -37,6 +39,7 @@ import {
   MENU_DOWNLOAD_SCREEN,
   MENU_RESET_LAYOUT,
   MENU_SAVE_COLLECTION,
+  MENU_SHOW_HOVER_DETAILS,
   MENU_SHOW_SUB_SCREENS,
   MENU_ZOOM_100,
   MENU_ZOOM_FIT_WIDTH,
@@ -84,6 +87,7 @@ const REPORT: ToolActionsReport = {
 
 function baseFakes() {
   let sub = false;
+  let details = false;
   return {
     toast: vi.fn<(message: string) => void>(),
     focusViewer: vi.fn<() => void>(),
@@ -94,6 +98,10 @@ function baseFakes() {
     getShowSubScreens: vi.fn(() => sub),
     setShowSubScreens: vi.fn((show: boolean) => {
       sub = show;
+    }),
+    getShowHoverDetails: vi.fn(() => details),
+    setShowHoverDetails: vi.fn((show: boolean) => {
+      details = show;
     }),
     openCollections: vi.fn(() => true),
     history: history(),
@@ -290,6 +298,14 @@ describe('workspace ⋯ entries', () => {
     dispatchHeaderAction(MORE_ID, MENU_SHOW_SUB_SCREENS, ctx);
     expect(ctx.setShowSubScreens.mock.calls).toEqual([[true], [false]]);
     expect(ctx.toast.mock.calls).toEqual([[SUB_SCREENS_SHOWN], [SUB_SCREENS_HIDDEN]]);
+  });
+
+  it('show-hover-details toggles the setting and toasts the new state', () => {
+    const ctx = makeCtx();
+    dispatchHeaderAction(MORE_ID, MENU_SHOW_HOVER_DETAILS, ctx);
+    dispatchHeaderAction(MORE_ID, MENU_SHOW_HOVER_DETAILS, ctx);
+    expect(ctx.setShowHoverDetails.mock.calls).toEqual([[true], [false]]);
+    expect(ctx.toast.mock.calls).toEqual([[HOVER_DETAILS_SHOWN], [HOVER_DETAILS_HIDDEN]]);
   });
 
   it('collections opens the popover; refuses when not mounted', () => {

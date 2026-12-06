@@ -24,6 +24,7 @@ import {
   MENU_DOWNLOAD_SCREEN,
   MENU_RESET_LAYOUT,
   MENU_SAVE_COLLECTION,
+  MENU_SHOW_HOVER_DETAILS,
   MENU_SHOW_SUB_SCREENS,
   MENU_ZOOM_100,
   MENU_ZOOM_FIT,
@@ -56,6 +57,8 @@ export const COLLECTIONS_UNAVAILABLE = 'Collections are unavailable';
 export const RESET_LAYOUT_UNAVAILABLE = 'Nothing to reset';
 export const SUB_SCREENS_SHOWN = 'Sub-screens shown';
 export const SUB_SCREENS_HIDDEN = 'Sub-screens hidden';
+export const HOVER_DETAILS_SHOWN = 'Hover details shown';
+export const HOVER_DETAILS_HIDDEN = 'Hover details hidden';
 export const ZOOMED_IN = 'Zoomed in';
 export const ZOOMED_OUT = 'Zoomed out';
 export const ZOOMED_FIT_WIDTH = 'Zoomed to fit the width';
@@ -112,6 +115,8 @@ export interface HeaderActionContext {
   resetLayout?: () => void;
   getShowSubScreens(): boolean;
   setShowSubScreens(show: boolean): void;
+  getShowHoverDetails(): boolean;
+  setShowHoverDetails(show: boolean): void;
   /** Open Collections (expanding a collapsed sidebar); false when not mounted. */
   openCollections(): boolean;
   /** The focused screen tile's history, or null. */
@@ -256,6 +261,12 @@ export function dispatchHeaderAction(
       const show = !ctx.getShowSubScreens();
       ctx.setShowSubScreens(show);
       ctx.toast(show ? SUB_SCREENS_SHOWN : SUB_SCREENS_HIDDEN);
+      return;
+    }
+    case MENU_SHOW_HOVER_DETAILS: {
+      const show = !ctx.getShowHoverDetails();
+      ctx.setShowHoverDetails(show);
+      ctx.toast(show ? HOVER_DETAILS_SHOWN : HOVER_DETAILS_HIDDEN);
       return;
     }
     case MENU_COLLECTIONS:
