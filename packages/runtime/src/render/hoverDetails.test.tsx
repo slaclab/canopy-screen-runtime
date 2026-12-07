@@ -115,7 +115,11 @@ function renderDoc(children: WidgetNode[], details?: HoverDetails, host: ActionH
 const wrapper = (id: string) => document.querySelector<HTMLElement>(`[data-node-id="${id}"]`)!;
 const root = () => screen.getByTestId('screen-root');
 const layer = (id: string) => wrapper(id).querySelector<HTMLElement>('[data-canopy-hover]');
-const chip = (id: string) => wrapper(id).querySelector<HTMLElement>('[data-canopy-hover-label]');
+/** The label of a node: drawn in the screen's label layer for the node that holds its mark. */
+const chip = (id: string) =>
+  wrapper(id).querySelector('[data-canopy-hover-label-at]') === null
+    ? null
+    : document.querySelector<HTMLElement>('[data-canopy-hover-labels] [data-canopy-hover-label]');
 const dimmed = (id: string) => wrapper(id).hasAttribute('data-canopy-hover-dimmed');
 const switchEntry = () => screen.queryByRole('menuitemcheckbox', { name: HOVER_DETAILS_LABEL });
 

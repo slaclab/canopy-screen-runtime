@@ -1,0 +1,118 @@
+{
+  "schemaVersion": "1.0",
+  "kind": "screen",
+  "id": "hover-on-top",
+  "metadata": {
+    "title": "Hover On Top",
+    "source": {
+      "type": "hand-authored"
+    },
+    "size": {
+      "width": 520,
+      "height": 260
+    }
+  },
+  "macros": [],
+  "root": {
+    "id": "root",
+    "type": "absolute-canvas",
+    "props": {
+      "width": 520,
+      "height": 260
+    },
+    "geometry": {
+      "x": 0,
+      "y": 0,
+      "width": 520,
+      "height": 260
+    },
+    "children": [
+      {
+        "id": "part",
+        "type": "rectangle",
+        "props": {
+          "fill": false,
+          "lineColor": {
+            "$role": "Grid",
+            "fallback": "#c6c6c6",
+            "fallbackDark": "#757575"
+          },
+          "lineWidth": 1,
+          "actions": [
+            {
+              "type": "open_display",
+              "file": "e2e-panel.screen.json",
+              "target": "replace"
+            }
+          ],
+          "hoverLabel": "Part label"
+        },
+        "geometry": {
+          "x": 30,
+          "y": 40,
+          "width": 200,
+          "height": 100
+        }
+      },
+      {
+        "id": "part-neighbour",
+        "type": "rectangle",
+        "props": {
+          "fill": true,
+          "fillColor": "#8d8d8d",
+          "lineWidth": 0
+        },
+        "geometry": {
+          "x": 20,
+          "y": 100,
+          "width": 150,
+          "height": 60
+        }
+      },
+      {
+        "id": "turned",
+        "type": "rectangle",
+        "props": {
+          "fill": false,
+          "lineColor": {
+            "$role": "Grid",
+            "fallback": "#c6c6c6",
+            "fallbackDark": "#757575"
+          },
+          "lineWidth": 1,
+          "rotation": 20,
+          "actions": [
+            {
+              "type": "open_display",
+              "file": "e2e-panel.screen.json",
+              "target": "replace"
+            }
+          ],
+          "hoverLabel": "Turned label",
+          "hoverLabelPlacement": "above"
+        },
+        "geometry": {
+          "x": 320,
+          "y": 120,
+          "width": 140,
+          "height": 60
+        }
+      },
+      {
+        "id": "turned-neighbour",
+        "type": "rectangle",
+        "props": {
+          "fill": true,
+          "fillColor": "#8d8d8d",
+          "lineWidth": 0
+        },
+        "geometry": {
+          "x": 300,
+          "y": 50,
+          "width": 180,
+          "height": 60
+        }
+      }
+    ]
+  }
+}

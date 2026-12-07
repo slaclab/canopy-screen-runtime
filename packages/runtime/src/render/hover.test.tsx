@@ -116,6 +116,10 @@ function renderDoc(children: WidgetNode[], host: ActionHost = makeHost()) {
 const hoverLayer = (wrapper: HTMLElement) =>
   wrapper.querySelector<HTMLElement>('[data-canopy-hover]');
 
+/** The point in the node its label is anchored to. */
+const labelMark = (wrapper: HTMLElement) =>
+  wrapper.querySelector<HTMLElement>('[data-canopy-hover-label-at]')!;
+
 describe('clickable areas', () => {
   it('give a node with actions a pointer cursor', () => {
     const { wrapper } = renderDoc([area({ actions: OPEN_BOOSTER })]);
@@ -158,9 +162,37 @@ describe('clickable areas', () => {
     fireEvent.mouseEnter(wrapper);
     const layer = hoverLayer(wrapper)!;
     expect(layer.dataset.placement).toBe('bottom-left');
-    expect(layer.style.alignItems).toBe('flex-end');
-    expect(layer.style.justifyContent).toBe('flex-start');
+    expect(labelMark(wrapper).style.left).toBe('6px');
+    expect(labelMark(wrapper).style.top).toBe('calc(100% - 6px)');
+    expect(screen.getByText('Open').style.transform).toBe('translate(0, -100%)');
     expect(screen.getByText('Open').style.pointerEvents).toBe('none');
+  });
+
+  it('paint the label in the screen’s one layer, above every node whatever its order', () => {
+    const { wrapper, container } = renderDoc([
+      area({ actions: OPEN_BOOSTER, hoverLabel: 'Open', rotation: 30 }),
+      {
+        id: 'later',
+        type: 'rectangle',
+        props: {},
+        geometry: { x: 20, y: 30, width: 200, height: 100 },
+      },
+    ]);
+    fireEvent.mouseEnter(wrapper);
+    const label = screen.getByText('Open');
+    const layer = container.querySelector<HTMLElement>('[data-canopy-hover-labels]')!;
+    // In the layer, and in no node: neither a later sibling nor what turns or
+    // clips its own node reaches it.
+    expect(layer.contains(label)).toBe(true);
+    expect(label.closest('[data-node-id]')).toBeNull();
+    const root = container.querySelector('[data-node-id="root"]')!;
+    expect(root.compareDocumentPosition(layer) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(layer.style.zIndex).toBe('1');
+    expect(layer.style.pointerEvents).toBe('none');
+    // Upright, whatever turns the node.
+    expect(label.style.transform).not.toContain('rotate');
+    fireEvent.mouseLeave(wrapper);
+    expect(layer.childElementCount).toBe(0);
   });
 
   it('place the label where hoverLabelPlacement says; an unknown value falls back', () => {
@@ -168,8 +200,9 @@ describe('clickable areas', () => {
       area({ actions: OPEN_BOOSTER, hoverLabel: 'Open', hoverLabelPlacement: 'center' }),
     ]);
     fireEvent.mouseEnter(wrapper);
-    expect(hoverLayer(wrapper)!.style.alignItems).toBe('center');
-    expect(hoverLayer(wrapper)!.style.justifyContent).toBe('center');
+    expect(labelMark(wrapper).style.left).toBe('50%');
+    expect(labelMark(wrapper).style.top).toBe('50%');
+    expect(screen.getByText('Open').style.transform).toBe('translate(-50%, -50%)');
     cleanup();
     const odd = renderDoc([
       area({ actions: OPEN_BOOSTER, hoverLabel: 'Open', hoverLabelPlacement: 'middle' }),
@@ -179,10 +212,10 @@ describe('clickable areas', () => {
   });
 
   it.each([
-    ['above', { bottom: '100%', left: '50%' }, 'translate(-50%, 0)'],
-    ['below', { top: '100%', left: '50%' }, 'translate(-50%, 0)'],
-    ['left-of', { right: '100%', top: '50%' }, 'translate(0, -50%)'],
-    ['right-of', { left: '100%', top: '50%' }, 'translate(0, -50%)'],
+    ['above', { left: '50%', top: '-6px' }, 'translate(-50%, -100%)'],
+    ['below', { left: '50%', top: 'calc(100% + 6px)' }, 'translate(-50%, 0)'],
+    ['left-of', { left: '-6px', top: '50%' }, 'translate(-100%, -50%)'],
+    ['right-of', { left: 'calc(100% + 6px)', top: '50%' }, 'translate(0, -50%)'],
   ] as const)('place the label outside the box: %s', (placement, edge, centred) => {
     const { wrapper } = renderDoc([
       area({ actions: OPEN_BOOSTER, hoverLabel: 'Open', hoverLabelPlacement: placement }),
@@ -190,14 +223,11 @@ describe('clickable areas', () => {
     fireEvent.mouseEnter(wrapper);
     expect(hoverLayer(wrapper)!.dataset.placement).toBe(placement);
     const label = screen.getByText('Open');
-    // Out of the layer's flow, against the named edge, centred along it.
-    expect(label.style.position).toBe('absolute');
+    // Anchored a gap off the named edge, centred along it.
     for (const [side, value] of Object.entries(edge)) {
-      expect(label.style.getPropertyValue(side)).toBe(value);
+      expect(labelMark(wrapper).style.getPropertyValue(side)).toBe(value);
     }
     expect(label.style.transform).toBe(centred);
-    // It lies over its neighbours, so it is lifted over the nodes that follow.
-    expect(label.style.zIndex).toBe('1');
     expect(label.style.pointerEvents).toBe('none');
   });
 
@@ -221,8 +251,8 @@ describe('clickable areas', () => {
     expect(screen.queryByText('writes DEV:1:Set = 0')).toBeNull();
     fireEvent.mouseEnter(wrapper);
     const label = screen.getByText('writes DEV:1:Set = 0');
-    expect(label.style.position).toBe('absolute');
-    expect(label.style.bottom).toBe('100%');
+    expect(label.style.transform).toBe('translate(-50%, -100%)');
+    expect(labelMark(wrapper).style.top).toBe('-6px');
     // The button under the layer is still what a press reaches.
     expect(wrapper.querySelector('button')).not.toBeNull();
     expect(hoverLayer(wrapper)!.style.pointerEvents).toBe('none');
@@ -316,8 +346,8 @@ describe('a polygon met on its shape (hitArea: "shape")', () => {
     ]);
     fireEvent.mouseEnter(wrapper);
     const label = screen.getByText('Open');
-    const x = parseFloat(label.style.left);
-    const y = parseFloat(label.style.top);
+    const x = parseFloat(labelMark(wrapper).style.left);
+    const y = parseFloat(labelMark(wrapper).style.top);
     // In the 30-wide band: the top run or the right-hand run.
     expect((y > 0 && y < 30 && x > 0 && x < 200) || (x > 170 && x < 200 && y < 100)).toBe(true);
     expect(label.style.transform).toContain('translate(-50%, -50%)');
@@ -333,8 +363,8 @@ describe('a polygon met on its shape (hitArea: "shape")', () => {
       }),
     ]);
     fireEvent.mouseEnter(wrapper);
-    expect(screen.getByText('Open').style.left).toBe('40px');
-    expect(screen.getByText('Open').style.top).toBe('15px');
+    expect(labelMark(wrapper).style.left).toBe('40px');
+    expect(labelMark(wrapper).style.top).toBe('15px');
   });
 
   it('keeps the label upright on a turned node', () => {
@@ -343,7 +373,10 @@ describe('a polygon met on its shape (hitArea: "shape")', () => {
     ]);
     expect(wrapper.style.transform).toBe('rotate(40deg)');
     fireEvent.mouseEnter(wrapper);
-    expect(screen.getByText('Open').style.transform).toContain('rotate(-40deg)');
+    const label = screen.getByText('Open');
+    // Drawn in the screen's layer, which nothing turns.
+    expect(wrapper.contains(label)).toBe(false);
+    expect(label.style.transform).toBe('translate(-50%, -50%)');
   });
 
   it('highlights an open line along its path, at its hit width', () => {
@@ -368,8 +401,8 @@ describe('a polygon met on its shape (hitArea: "shape")', () => {
     expect(fill.getAttribute('fill')).toBe('none');
     expect(fill.getAttribute('stroke-width')).toBe('18');
     // The label sits half way along the path.
-    expect(screen.getByText('Open').style.left).toBe('100px');
-    expect(screen.getByText('Open').style.top).toBe('0px');
+    expect(labelMark(wrapper).style.left).toBe('100px');
+    expect(labelMark(wrapper).style.top).toBe('0px');
   });
 
   it('runs the node actions on a click on the shape', async () => {

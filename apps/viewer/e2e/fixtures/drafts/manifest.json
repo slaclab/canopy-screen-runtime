@@ -96,6 +96,14 @@
       "schemaVersion": "1.0"
     },
     {
+      "id": "hover-on-top",
+      "kind": "ir",
+      "title": "Hover On Top",
+      "category": "drafts",
+      "path": "hover-on-top.screen.json",
+      "schemaVersion": "1.0"
+    },
+    {
       "id": "hover-details",
       "kind": "ir",
       "title": "Hover Details",

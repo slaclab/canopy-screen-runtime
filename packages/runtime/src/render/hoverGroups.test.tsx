@@ -376,7 +376,6 @@ describe('hover groups', () => {
     expect(container.querySelectorAll('[data-canopy-hover]')).toHaveLength(1);
     expect(layer('area')!.dataset.canopyHoverLevel).toBe('strong');
     expect(layer('area')!.style.opacity).toBe('');
-    expect(screen.getByText('Open').style.zIndex).toBe('');
     fireEvent.mouseLeave(wrapper('area'));
     expect(layer('area')).toBeNull();
   });
@@ -567,7 +566,7 @@ describe('hoverLabelLines', () => {
     ]);
   });
 
-  it('works on a clickable node without groups, and lifts the label over later nodes', () => {
+  it('works on a clickable node without groups, in the screen’s label layer', () => {
     service.set('DEV:1:Current', { value: 4, displayValue: '4 A', units: 'A' });
     const { wrapper, container } = renderDoc([
       node('area', 'rectangle', {
@@ -577,9 +576,9 @@ describe('hoverLabelLines', () => {
     ]);
     fireEvent.mouseEnter(wrapper('area'));
     expect(lines(container)).toEqual(['Current: 4 A']);
-    expect(container.querySelector<HTMLElement>('[data-canopy-hover-label]')!.style.zIndex).toBe(
-      '1'
-    );
+    expect(
+      container.querySelector('[data-canopy-hover-labels] [data-canopy-hover-label]')
+    ).not.toBeNull();
   });
 
   it('shows on a shape, at the point the shape gives the label', () => {
@@ -595,9 +594,9 @@ describe('hoverLabelLines', () => {
     ]);
     fireEvent.mouseOver(wrapper('shape').querySelector('[data-canopy-hit]')!);
     expect(lines(container)).toEqual(['Current: 4 A']);
-    const label = container.querySelector<HTMLElement>('[data-canopy-hover-label]')!;
-    expect(label.style.left).toBe('20px');
-    expect(label.style.top).toBe('10px');
+    const mark = wrapper('shape').querySelector<HTMLElement>('[data-canopy-hover-label-at]')!;
+    expect(mark.style.left).toBe('20px');
+    expect(mark.style.top).toBe('10px');
   });
 
   it('shows nothing on a node that is neither clickable nor in a group', () => {
