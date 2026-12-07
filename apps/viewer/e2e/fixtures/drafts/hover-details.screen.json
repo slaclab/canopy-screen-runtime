@@ -1,0 +1,54 @@
+{
+  "schemaVersion": "1.1",
+  "kind": "screen",
+  "id": "hover-details",
+  "metadata": {
+    "title": "Hover Details",
+    "source": { "type": "screen-builder", "savedAt": "2026-12-06T00:00:00Z" },
+    "size": { "width": 400, "height": 200 }
+  },
+  "macros": [],
+  "root": {
+    "id": "w-001",
+    "type": "absolute-canvas",
+    "props": { "width": 400, "height": 200 },
+    "geometry": { "x": 0, "y": 0, "width": 400, "height": 200 },
+    "children": [
+      {
+        "id": "plain",
+        "type": "rectangle",
+        "props": {
+          "fill": false,
+          "lineColor": { "$role": "Grid", "fallback": "#c6c6c6", "fallbackDark": "#757575" },
+          "lineWidth": 1,
+          "actions": [
+            { "type": "open_display", "file": "e2e-panel.screen.json", "target": "replace" }
+          ],
+          "hoverLabel": "Plain label"
+        },
+        "geometry": { "x": 20, "y": 20, "width": 160, "height": 60 }
+      },
+      {
+        "id": "always",
+        "type": "rectangle",
+        "props": {
+          "fill": false,
+          "lineColor": { "$role": "Grid", "fallback": "#c6c6c6", "fallbackDark": "#757575" },
+          "lineWidth": 1,
+          "actions": [
+            { "type": "open_display", "file": "e2e-panel.screen.json", "target": "replace" }
+          ],
+          "hoverLabel": "Always label",
+          "hoverLabelAlways": true
+        },
+        "geometry": { "x": 20, "y": 110, "width": 160, "height": 60 }
+      },
+      {
+        "id": "readback",
+        "type": "pv-label",
+        "props": { "pv": "DEV:1:Current" },
+        "geometry": { "x": 220, "y": 20, "width": 140, "height": 30 }
+      }
+    ]
+  }
+}

@@ -238,6 +238,7 @@ function expected(overrides: Partial<HeaderInput>): HeaderItem[] {
       multiTile: false,
       health: 'healthy',
       showSubScreens: false,
+      showHoverDetails: false,
       ...overrides,
     })
   );

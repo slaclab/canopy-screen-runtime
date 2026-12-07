@@ -110,6 +110,7 @@ import { isMac, shortcutBindings, useShortcuts } from '../screenActions/shortcut
 import type { ScreenAction, ScreenActionContext, ScreenTarget } from '../screenActions/types.js';
 import { ScreenVerbRegistry, useScreenVerbs } from '../screenActions/useScreenActions.js';
 import { getShowSubScreens, setShowSubScreens, useShowSubScreens } from '../screenList.js';
+import { getHoverDetails, setHoverDetails, useHoverDetailsShown } from '../hoverDetails.js';
 import { useBackendBadge } from '../services.js';
 import { createPushChannel } from '../pushChannel.js';
 import { PREFETCH_TTL_MS, prefetchScreenDocument } from '../screenDocuments.js';
@@ -1737,6 +1738,7 @@ export function WorkspacePage({ screensBaseUrl, config }: WorkspacePageProps) {
   const badge = useBackendBadge();
   const health = deriveConnectionHealth(badge);
   const showSubScreens = useShowSubScreens();
+  const showHoverDetails = useHoverDetailsShown();
   const focusedVerbs = useScreenVerbs(screenVerbs, activeIsScreen && !missing ? active : null);
   const focusedToolKey = activeTool !== undefined ? active : null;
   const focusedToolReport = useToolActions(focusedToolKey);
@@ -1761,6 +1763,7 @@ export function WorkspacePage({ screensBaseUrl, config }: WorkspacePageProps) {
       multiTile: tileCount >= 2,
       health,
       showSubScreens,
+      showHoverDetails,
     }),
     [
       headerTab,
@@ -1773,6 +1776,7 @@ export function WorkspacePage({ screensBaseUrl, config }: WorkspacePageProps) {
       tileCount,
       health,
       showSubScreens,
+      showHoverDetails,
     ]
   );
   // Bound to the focused tile on every render.
@@ -1786,6 +1790,8 @@ export function WorkspacePage({ screensBaseUrl, config }: WorkspacePageProps) {
     resetLayout: dockApi !== null && !resetDisabled ? onResetLayout : undefined,
     getShowSubScreens: () => getShowSubScreens(),
     setShowSubScreens: (show) => setShowSubScreens(show),
+    getShowHoverDetails: () => getHoverDetails(),
+    setShowHoverDetails: (show) => setHoverDetails(show),
     openCollections,
     history: active !== null && activeIsScreen && !missing ? historyFor(active) : null,
     screenVerbs: focusedVerbs ?? null,

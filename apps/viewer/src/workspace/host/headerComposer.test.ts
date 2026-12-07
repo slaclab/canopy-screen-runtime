@@ -80,6 +80,7 @@ function toolInput(
     multiTile: false,
     health: 'healthy',
     showSubScreens: false,
+    showHoverDetails: false,
     mac: true,
     ...over,
   };
@@ -100,6 +101,7 @@ function screenInput(
     multiTile: false,
     health: 'healthy',
     showSubScreens: true,
+    showHoverDetails: false,
     mac: true,
     ...over,
   };
@@ -282,6 +284,7 @@ describe('composeHeader — screen tabs', () => {
           { id: 'menu:zoom-fit-width', label: 'Fit width', checked: false },
           { id: 'menu:zoom-fit', label: 'Fit page', checked: false },
           { id: 'menu:zoom-100', label: '100%', checked: true },
+          { id: 'menu:show-hover-details', label: 'Show hover details', checked: false },
           { id: 'menu:reset-layout', label: 'Reset layout', disabled: false },
           { id: 'menu:show-sub-screens', label: 'Show sub-screens', checked: true },
           { id: 'menu:collections', label: 'Collections…' },
@@ -429,6 +432,14 @@ describe('composeHeader — workspace verb gates', () => {
       label: 'Reset layout',
       disabled: true,
     });
+  });
+
+  it('Show hover details is a screen tab entry and mirrors the setting', () => {
+    const entry = (input: HeaderInput) =>
+      more(composeHeader(input)).items.find((e) => e.id === 'menu:show-hover-details');
+    expect(entry(screenInput(undefined))?.checked).toBe(false);
+    expect(entry(screenInput(undefined, { showHoverDetails: true }))?.checked).toBe(true);
+    expect(entry(toolInput('Trace', null, { showHoverDetails: true }))).toBeUndefined();
   });
 
   it('Show sub-screens mirrors the store', () => {

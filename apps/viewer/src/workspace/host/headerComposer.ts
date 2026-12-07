@@ -23,7 +23,7 @@
 //
 // ⋯: [Save open tabs as collection…] + the tool's reported actions (tool tab)
 // or [Download screen ⌘S, Zoom in · N%, Zoom out · N%, Fit width, Fit page,
-// 100%] (screen tab)
+// 100%, Show hover details ✓] (screen tab)
 // + [Reset layout, Show sub-screens ✓, Collections…]; over the host's 12-entry
 // cap the bottom of that order is dropped, never the top. Menu entries carry
 // their shortcut in the label (the host has no shortcut column) and a boolean
@@ -61,6 +61,7 @@ export const MENU_ZOOM_OUT = 'menu:zoom-out';
 export const MENU_ZOOM_FIT_WIDTH = 'menu:zoom-fit-width';
 export const MENU_ZOOM_FIT = 'menu:zoom-fit';
 export const MENU_ZOOM_100 = 'menu:zoom-100';
+export const MENU_SHOW_HOVER_DETAILS = 'menu:show-hover-details';
 export const MENU_RESET_LAYOUT = 'menu:reset-layout';
 export const MENU_SHOW_SUB_SCREENS = 'menu:show-sub-screens';
 export const MENU_COLLECTIONS = 'menu:collections';
@@ -90,6 +91,7 @@ export const ZOOM_OUT_LABEL = 'Zoom out';
 export const ZOOM_FIT_WIDTH_LABEL = 'Fit width';
 export const ZOOM_FIT_LABEL = 'Fit page';
 export const ZOOM_100_LABEL = '100%';
+export const SHOW_HOVER_DETAILS_LABEL = 'Show hover details';
 export const RESET_LAYOUT_LABEL = 'Reset layout';
 export const SHOW_SUB_SCREENS_LABEL = 'Show sub-screens';
 export const COLLECTIONS_LABEL = 'Collections…';
@@ -137,6 +139,8 @@ export interface HeaderInput {
   multiTile: boolean;
   health: ConnectionHealth;
   showSubScreens: boolean;
+  /** The viewer's hover details setting (hoverDetails.tsx). */
+  showHoverDetails: boolean;
   /** Platform for shortcut labels; defaults to the running platform. */
   mac?: boolean;
 }
@@ -226,7 +230,11 @@ function toolEntries(report: ToolActionsReport | null, mac: boolean): HeaderMenu
   });
 }
 
-function screenEntries(view: ScreenVerbView | null, mac: boolean): HeaderMenuEntry[] {
+function screenEntries(
+  view: ScreenVerbView | null,
+  showHoverDetails: boolean,
+  mac: boolean
+): HeaderMenuEntry[] {
   if (!view) return [];
   const percent = zoomPercent(view.zoom.scale);
   const fitWidth = view.zoom.fitWidth === true;
@@ -245,6 +253,7 @@ function screenEntries(view: ScreenVerbView | null, mac: boolean): HeaderMenuEnt
       label: ZOOM_100_LABEL,
       checked: !fitWidth && !view.zoom.fit && view.zoom.scale === 1,
     },
+    { id: MENU_SHOW_HOVER_DETAILS, label: SHOW_HOVER_DETAILS_LABEL, checked: showHoverDetails },
   ];
 }
 
@@ -256,7 +265,7 @@ export function composeMoreEntries(input: HeaderInput): HeaderMenuEntry[] {
     kind === 'tool'
       ? toolEntries(input.toolActions, mac)
       : kind === 'screen'
-        ? screenEntries(input.screenView, mac)
+        ? screenEntries(input.screenView, input.showHoverDetails, mac)
         : [];
   return [...workspaceHead(input), ...middle, ...workspaceTail(input)].slice(0, MAX_ENTRIES);
 }
