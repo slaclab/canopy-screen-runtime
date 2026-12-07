@@ -15,7 +15,8 @@ import { isGateBypass } from '../channels.js';
 import { resolveRole } from '../theme/resolveRoles.js';
 import { SchemeContext } from '../theme/schemeContext.js';
 import { nodeChannelSources, pvRoleOf } from './collectPVs.js';
-import { HOST, HostPortal } from './popupMenu.js';
+import { useHoverDetailsEntry } from './hoverDetails.js';
+import { CHECK_MARK, HOST, HostPortal } from './popupMenu.js';
 import type { MenuAnchor } from './popupMenu.js';
 
 const ACCENT = 'var(--canopy-host-accent, var(--cds-interactive, #0f62fe))';
@@ -180,7 +181,12 @@ interface Entry {
   readonly run: (() => void) | undefined;
   /** The menu stays open after the pick (the pick changes what it says). */
   readonly keep?: boolean;
+  /** A setting the entry switches: shown with a check mark while true. */
+  readonly checked?: boolean;
 }
+
+/** Every item of an open menu that can run, in order: what the arrow keys step through. */
+export const MENU_ITEMS = '[role^="menuitem"]:not(:disabled)';
 
 export function copyText(text: string): void {
   const fallback = () => {
@@ -257,9 +263,7 @@ function MenuBody({ anchor, channels, host, deviceChannels, close }: Parameters<
   }, []);
 
   useEffect(() => {
-    const items = () => [
-      ...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? []),
-    ];
+    const items = () => [...(ref.current?.querySelectorAll<HTMLElement>(MENU_ITEMS) ?? [])];
     const onDown = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) close();
     };
@@ -299,6 +303,7 @@ function MenuBody({ anchor, channels, host, deviceChannels, close }: Parameters<
   const info = host.pvInfo?.(channel.name) ?? null;
   const correlation = host.correlation;
   const isX = x === channel.name;
+  const hoverDetails = useHoverDetailsEntry();
 
   const groups: Entry[][] = [
     [
@@ -358,6 +363,7 @@ function MenuBody({ anchor, channels, host, deviceChannels, close }: Parameters<
             : []),
         ]
       : [],
+    hoverDetails !== null ? [hoverDetails] : [],
   ].filter((group) => group.length > 0);
 
   const severity = SEVERITY[pv.connected ? Math.min(Math.max(pv.severity, 0), 3) : 4]!;
@@ -487,7 +493,8 @@ function MenuBody({ anchor, channels, host, deviceChannels, close }: Parameters<
                 <button
                   key={entry.label}
                   type="button"
-                  role="menuitem"
+                  role={entry.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+                  aria-checked={entry.checked}
                   disabled={entry.run === undefined}
                   style={itemStyle(entry.label, entry.run !== undefined)}
                   onMouseEnter={() => setHover(entry.label)}
@@ -503,6 +510,7 @@ function MenuBody({ anchor, channels, host, deviceChannels, close }: Parameters<
                       {entry.hint}
                     </span>
                   )}
+                  {entry.checked === true && <span aria-hidden="true">{CHECK_MARK}</span>}
                 </button>
               ))}
             </div>

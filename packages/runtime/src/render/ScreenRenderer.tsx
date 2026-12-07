@@ -116,6 +116,13 @@ import {
 import { actionName, offersMenu } from './actionMenu.js';
 import { PopupMenu } from './popupMenu.js';
 import type { MenuAnchor } from './popupMenu.js';
+import {
+  HoverDetailsContext,
+  ScreenMenu,
+  ScreenMenuStore,
+  hoverLabelShows,
+  isEditable,
+} from './hoverDetails.js';
 import { PvMenu, pvMenuChannels } from './pvMenu.js';
 import { ComputedMenu, InputsPanel, computedValueOf } from './computedMenu.js';
 import type { ComputedValue } from './computedMenu.js';
@@ -584,6 +591,7 @@ function MountedNodeView({
   // Hover groups: the node's part in what the pointer is on, anywhere on the
   // screen (hoverGroups.ts).
   const hoverGroup = useHoverGroup(effective.props, effective.visible);
+  const hoverDetails = useContext(HoverDetailsContext);
   // A node carrying a staging action (in its rule-patched props, as its
   // click reads them) follows the store: it is inert while its scopes hold
   // nothing or are being written, and shows how many values they hold.
@@ -779,7 +787,12 @@ function MountedNodeView({
   }
   // Carrier props the wrapper applies (parity with the builder's preview).
   const rotation = typeof effective.props.rotation === 'number' ? effective.props.rotation : 0;
-  const label = isHovered ? hoverLabelContent(effective.props) : null;
+  // The highlight is the node's in every case; the label is the host's
+  // hover details setting, or the node's own `hoverLabelAlways`.
+  const label =
+    isHovered && hoverLabelShows(hoverDetails, effective.props)
+      ? hoverLabelContent(effective.props)
+      : null;
   // A label of a group or with live lines is lifted over the nodes drawn
   // after its own: it is larger than its part, and must stay readable.
   const raised = grouped || hoverLabelLines(effective.props).length > 0;
@@ -1153,16 +1166,40 @@ export function ScreenRenderer({
   // The scheme's stylesheet, scoped to this root by data-scheme; the mode is
   // mirrored onto data-theme imperatively, so a mode flip renders nothing.
   useSchemeStyleSheet(colorScheme);
-  // One device store and one hover-group store per screen document: a screen
-  // opened in place of this one starts with no focus, menu or hover left over.
+  // One device store, one hover-group store and one screen menu per screen
+  // document: a screen opened in place of this one starts with no focus, menu
+  // or hover left over.
   const [devices, setDevices] = useState(() => ({
     screen,
     store: new DeviceStore(),
     hoverGroups: new HoverGroupStore(),
+    menu: new ScreenMenuStore(),
   }));
   if (devices.screen !== screen) {
-    setDevices({ screen, store: new DeviceStore(), hoverGroups: new HoverGroupStore() });
+    setDevices({
+      screen,
+      store: new DeviceStore(),
+      hoverGroups: new HoverGroupStore(),
+      menu: new ScreenMenuStore(),
+    });
   }
+  // A right click no node's menu took opens the screen's own, where the host
+  // offers the hover details switch. A menu drawn over the screen is not the
+  // screen, and with Shift, or in a field, the browser's own menu opens.
+  const offersSwitch = useContext(HoverDetailsContext).setShown !== undefined;
+  const screenMenu = devices.menu;
+  const onContextMenu = useMemo(
+    () =>
+      offersSwitch
+        ? (e: MouseEvent<HTMLDivElement>) => {
+            if (e.shiftKey || isEditable(e.target)) return;
+            if (!e.currentTarget.contains(e.target as Node)) return;
+            e.preventDefault();
+            screenMenu.open({ x: e.clientX, y: e.clientY });
+          }
+        : undefined,
+    [offersSwitch, screenMenu]
+  );
   const deviceStore = devices.store;
   const stagingStore = useStagingInstance(screen, effectiveMacros);
   const host = useContext(ActionHostContext);
@@ -1193,6 +1230,7 @@ export function ScreenRenderer({
                   data-screen-id={screen.id}
                   data-scheme={colorScheme.meta.flatHash}
                   data-render-mode={mode}
+                  onContextMenu={onContextMenu}
                   style={{
                     position: 'relative',
                     width: screen.metadata.size.width,
@@ -1208,6 +1246,7 @@ export function ScreenRenderer({
                       idChain={[]}
                     />
                     {host.plotPVs !== undefined && <DeviceMenu plotPVs={host.plotPVs} />}
+                    <ScreenMenu store={screenMenu} />
                   </ScreenPVScope>
                 </div>
               </Staging.Provider>

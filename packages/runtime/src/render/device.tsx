@@ -18,6 +18,7 @@ import type { ColorRole, FlatScheme } from '@slaclab/canopy-screen-ir';
 import { resolveRole } from '../theme/resolveRoles.js';
 import { FORMULA_PREFIX } from '../formulaRef.js';
 import type { ScreenPVRole } from './collectPVs.js';
+import { useHoverDetailsEntry } from './hoverDetails.js';
 import { PopupMenu } from './popupMenu.js';
 import type { MenuAnchor } from './popupMenu.js';
 
@@ -226,12 +227,16 @@ export function DeviceMenu({ plotPVs }: { plotPVs: (pvs: readonly string[]) => v
     () => store?.getMenu() ?? null,
     () => null
   );
+  const hoverDetails = useHoverDetailsEntry();
   if (store === null || menu === null) return null;
   return (
     <PopupMenu
       anchor={menu}
       close={store.closeMenu}
-      items={[{ label: 'Plot history', run: () => plotPVs(store.channelsOf(menu.device)) }]}
+      items={[
+        { label: 'Plot history', run: () => plotPVs(store.channelsOf(menu.device)) },
+        ...(hoverDetails !== null ? [hoverDetails] : []),
+      ]}
     />
   );
 }

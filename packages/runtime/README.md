@@ -136,6 +136,30 @@ What the renderer does:
   ]
   ```
 
+- **Hover details** — the label of a hovered node (`hoverLabel`,
+  `hoverLabelLines`) is a setting of the host. On a dense screen the labels
+  cover what lies under them, so a host may let its user switch them off:
+
+  ```tsx
+  <HoverDetailsContext.Provider value={{ shown, setShown }}>
+    <ScreenRenderer screen={screen} />
+  </HoverDetailsContext.Provider>
+  ```
+
+  | `HoverDetails` | Value                                                                                                                                                                                                                                                                                                       |
+  | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `shown`        | `false`: a hovered node shows no label. Its highlight, the highlight and dimming of its hover groups and its outline are the same either way, and a label that does not show subscribes none of its channels.                                                                                               |
+  | `setShown`     | Optional. With it, every right-click menu of the screen (a channel's, a computed value's, a device's) ends with a checked **Show hover details** entry, and a right click on any other part of the screen opens a menu with that entry alone. With Shift, or in a text field, the browser's own menu opens. |
+
+  Without a provider labels show and no menu offers the switch. The runtime
+  stores nothing: where the setting is kept is the host's.
+
+  One prop, on any node type, takes a label out of the setting:
+
+  | Prop               | Value                                                                                                                                             |
+  | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `hoverLabelAlways` | `true`: the node's label shows on hover whatever the setting says. For a label that is the only place its text or value appears. Default `false`. |
+
 - **Embedded screens** — resolved through the caller's `resolveScreen`, with
   a depth cap and a ref-chain cycle guard; schema-version-gated.
 - **Rules** — compiled client-side to Formula Engine `FormulaSpec`s at
