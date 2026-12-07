@@ -83,10 +83,11 @@ import type { PVLinkState } from '../pv/usePVLinkState.js';
 import { combineLinkStates, drawsCue, nodeLinkChannels, ruleLinkState } from './linkState.js';
 import {
   DIMMED_OPACITY,
+  HOVER_LABEL_LAYER_STYLE,
+  HoverLabelLayerContext,
   HoverLayer,
   ShapeHoverLayer,
   hoverLabelContent,
-  hoverLabelLines,
   hoverLabelPlacement,
   nodeHitShape,
   restingOutline,
@@ -793,9 +794,6 @@ function MountedNodeView({
     isHovered && hoverLabelShows(hoverDetails, effective.props)
       ? hoverLabelContent(effective.props)
       : null;
-  // A label of a group or with live lines is lifted over the nodes drawn
-  // after its own: it is larger than its part, and must stay readable.
-  const raised = grouped || hoverLabelLines(effective.props).length > 0;
   const hoverLayer = (
     <>
       {hoverLevel !== null && hitShape !== null && (
@@ -803,9 +801,7 @@ function MountedNodeView({
           shape={hitShape}
           label={label}
           labelAt={effective.props.hoverLabelAt}
-          rotation={rotation}
           level={hoverLevel}
-          raised={raised}
           flat={flat}
         />
       )}
@@ -815,7 +811,6 @@ function MountedNodeView({
           placement={hoverLabelPlacement(effective.props)}
           level={hoverLevel}
           round={grouped && node.type === 'ellipse'}
-          raised={raised}
           flat={flat}
         />
       )}
@@ -1204,6 +1199,8 @@ export function ScreenRenderer({
   const stagingStore = useStagingInstance(screen, effectiveMacros);
   const host = useContext(ActionHostContext);
   const rootRef = useRef<HTMLDivElement>(null);
+  // The layer every hover label of the screen is drawn in, above its nodes.
+  const [labelLayer, setLabelLayer] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const el = rootRef.current;
     if (!el) return undefined;
@@ -1239,11 +1236,18 @@ export function ScreenRenderer({
                   }}
                 >
                   <ScreenPVScope formulas={screen.formulas} macros={effectiveMacros}>
-                    <WidgetNodeView
-                      node={screen.root}
-                      macros={effectiveMacros}
-                      formulas={screen.formulas}
-                      idChain={[]}
+                    <HoverLabelLayerContext.Provider value={labelLayer}>
+                      <WidgetNodeView
+                        node={screen.root}
+                        macros={effectiveMacros}
+                        formulas={screen.formulas}
+                        idChain={[]}
+                      />
+                    </HoverLabelLayerContext.Provider>
+                    <div
+                      ref={setLabelLayer}
+                      data-canopy-hover-labels=""
+                      style={HOVER_LABEL_LAYER_STYLE}
                     />
                     {host.plotPVs !== undefined && <DeviceMenu plotPVs={host.plotPVs} />}
                     <ScreenMenu store={screenMenu} />

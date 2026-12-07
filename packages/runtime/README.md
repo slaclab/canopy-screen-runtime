@@ -33,10 +33,11 @@ What the renderer does:
   `right-of`). Outside is for a control whose caption or value the label
   must not cover (a button, an input): give the control `hoverGroups` (a
   group of one will do) and the label says what a press writes. A label
-  outside is drawn over the nodes around it; one that its side would cut off
-  at the edge of the screen, or of an embedded screen, takes the opposite
-  side. The pointer meets the node on its box (the box
-  turned by `rotation`, if any). A `polygon` can be met on its drawn shape
+  outside that its side would cut off at the edge of the screen, or of an
+  embedded screen, takes the opposite side. Every label is painted above all
+  the nodes of the screen, whatever their order, groups or nesting, upright
+  and inside the screen; it takes no pointer events. The pointer meets the
+  node on its box (the box turned by `rotation`, if any). A `polygon` can be met on its drawn shape
   instead, so that a band along an arc or a bent line is one area, not a row
   of boxes:
 
@@ -46,8 +47,7 @@ What the renderer does:
   | `hitWidth`     | Open polygons: the width of the path the pointer meets, in authored px, round at ends and bends. Default: `lineWidth`, at least 12. Never less than `lineWidth`.                                                             |
   | `hoverLabelAt` | `[x, y]` in the node's own coordinates (as `points`): where the hover label is centred. Default: half way along an open path; the centroid of a convex polygon; else a point well inside the shape, at the middle of a band. |
 
-  Hovering such a node highlights the shape itself and shows one label, kept
-  upright whatever turns the node and kept inside the screen. Where shapes
+  Hovering such a node highlights the shape itself and shows one label. Where shapes
   overlap, the later node in `children` is met. A polygon with `hitArea` but
   no `actions` (and no `device`) takes no pointer events at all.
 
